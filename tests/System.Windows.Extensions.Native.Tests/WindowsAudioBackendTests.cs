@@ -34,4 +34,25 @@ public sealed class WindowsAudioBackendTests
             backend.PlaySystemSound(kind);
         }
     }
+
+    [Fact]
+    public void ConcurrentPlayCalls_MixesAndCompletesOnWindows()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var backend = new WindowsAudioBackend();
+        WavAudioData loopWav = AlsaAudioBackendTests.CreateTestWav(1, 2, 44100, 16, frames: 2048);
+        WavAudioData sfxWav = AlsaAudioBackendTests.CreateTestWav(1, 1, 22050, 16, frames: 256);
+
+        using IAudioPlayback music = backend.Play(loopWav, loop: true);
+        using IAudioPlayback sfx1 = backend.Play(sfxWav, loop: false);
+        using IAudioPlayback sfx2 = backend.Play(sfxWav, loop: false);
+        backend.PlaySync(sfxWav);
+
+        music.Stop();
+        music.Dispose();
+    }
 }

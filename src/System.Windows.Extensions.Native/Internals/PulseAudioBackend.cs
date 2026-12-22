@@ -8,19 +8,17 @@ namespace System.Media.Internals;
 internal sealed unsafe class PulseAudioBackend : IAudioBackend
 {
     private const int PaStreamPlayback = 1;
-
-    private const int PaSampleU8 = 0;
-    private const int PaSampleS16Le = 3;
     private const int PaSampleFloat32Le = 5;
-    private const int PaSampleS32Le = 7;
-    private const int PaSampleS24Le = 9;
 
     private static readonly PulseSimpleApi? s_api = PulseSimpleApi.TryLoad();
     private static readonly string s_applicationName = ResolveApplicationName();
     private static int s_pulsePropsConfigured;
+    private static ulong s_threadSeq;
 
     private readonly PulseSimpleApi? _api;
     private readonly Lazy<bool> _isServerReachable;
+    private readonly AudioMixer _mixer = new();
+    private readonly object _streamLock = new();
 
     public PulseAudioBackend()
         : this(s_api)
@@ -37,25 +35,26 @@ internal sealed unsafe class PulseAudioBackend : IAudioBackend
 
     public IAudioPlayback Play(WavAudioData wav, bool loop)
     {
-        if (_api is null)
+        if (_api is null || !AudioMixerVoice.IsSupportedWav(wav))
         {
             return NullAudioPlayback.Instance;
         }
 
-        var playback = new PulsePlayback(_api, wav, loop);
-        playback.StartAsync();
-        return playback;
+        var voice = new AudioMixerVoice(wav, loop);
+        EnqueueVoice(voice);
+        return voice;
     }
 
     public void PlaySync(WavAudioData wav)
     {
-        if (_api is null)
+        if (_api is null || !AudioMixerVoice.IsSupportedWav(wav))
         {
             return;
         }
 
-        using var playback = new PulsePlayback(_api, wav, loop: false);
-        playback.RunBlocking();
+        using var voice = new AudioMixerVoice(wav, loop: false);
+        EnqueueVoice(voice);
+        voice.Wait();
     }
 
     public void PlaySystemSound(SystemSoundKind kind)
@@ -69,6 +68,102 @@ internal sealed unsafe class PulseAudioBackend : IAudioBackend
         Play(tone, loop: false);
     }
 
+    private void EnqueueVoice(AudioMixerVoice voice)
+    {
+        if (_mixer.Enqueue(voice))
+        {
+            ulong seq = Interlocked.Increment(ref s_threadSeq);
+            var thread = new Thread(RunMixerLoop)
+            {
+                Name = $"EQXMedia.System.Windows.Extensions.Native.PulseAudio#{seq}",
+                IsBackground = true,
+            };
+            thread.Start();
+        }
+    }
+
+    private void RunMixerLoop()
+    {
+        if (_api is null)
+        {
+            _mixer.FailAllVoices();
+            return;
+        }
+
+        lock (_streamLock)
+        {
+            var spec = new PaSampleSpec
+            {
+                Format = PaSampleFloat32Le,
+                Rate = AudioMixer.SampleRate,
+                Channels = AudioMixer.Channels,
+            };
+
+            // Pass null buffer attributes so PulseAudio / PipeWire / xrdp-sink negotiates
+            // sink-appropriate latency instead of stalling on undersized tlength values.
+            nint handle = OpenStream(_api, ref spec);
+            if (handle == 0)
+            {
+                _mixer.FailAllVoices();
+                return;
+            }
+
+            bool anyStoppedByCaller = false;
+            bool wroteAny = false;
+            bool writeFailed = false;
+            var mixBuffer = new float[AudioMixer.ChunkSamples];
+
+            try
+            {
+                int error = 0;
+
+                while (true)
+                {
+                    bool hasChunk = _mixer.MixNextChunk(mixBuffer, AudioMixer.ChunkFrames, out bool stoppedInChunk);
+                    anyStoppedByCaller |= stoppedInChunk;
+                    if (!hasChunk)
+                    {
+                        break;
+                    }
+
+                    fixed (float* bufPtr = mixBuffer)
+                    {
+                        if (_api.SimpleWrite(handle, bufPtr, (nuint)(mixBuffer.Length * sizeof(float)), &error) < 0)
+                        {
+                            writeFailed = true;
+                            break;
+                        }
+                    }
+
+                    wroteAny = true;
+                    _mixer.FinishChunk();
+                }
+
+                if (!writeFailed)
+                {
+                    if (anyStoppedByCaller)
+                    {
+                        _api.SimpleFlush(handle, &error);
+                    }
+                    else if (wroteAny)
+                    {
+                        _api.SimpleDrain(handle, &error);
+                    }
+                }
+            }
+            finally
+            {
+                _api.SimpleFree(handle);
+                _mixer.CompleteDeferred();
+
+                if (writeFailed)
+                {
+                    _mixer.FailAllVoices();
+                }
+            }
+        }
+    }
+
     private static bool ProbeServer(PulseSimpleApi? api)
     {
         if (api is null)
@@ -78,9 +173,9 @@ internal sealed unsafe class PulseAudioBackend : IAudioBackend
 
         var spec = new PaSampleSpec
         {
-            Format = PaSampleS16Le,
-            Rate = 44100,
-            Channels = 2,
+            Format = PaSampleFloat32Le,
+            Rate = AudioMixer.SampleRate,
+            Channels = AudioMixer.Channels,
         };
 
         nint handle = OpenStream(api, ref spec);
@@ -211,135 +306,6 @@ internal sealed unsafe class PulseAudioBackend : IAudioBackend
         {
             Marshal.FreeCoTaskMem(streamNamePtr);
             Marshal.FreeCoTaskMem(appNamePtr);
-        }
-    }
-
-    private static int ResolvePulseFormat(WavAudioData wav)
-    {
-        if (wav.IsIeeeFloat && wav.BitsPerSample == 32)
-        {
-            return PaSampleFloat32Le;
-        }
-
-        return wav.BitsPerSample switch
-        {
-            8 => PaSampleU8,
-            16 => PaSampleS16Le,
-            24 => PaSampleS24Le,
-            32 => PaSampleS32Le,
-            _ => -1,
-        };
-    }
-
-    private sealed class PulsePlayback(PulseSimpleApi api, WavAudioData wav, bool loop) : IAudioPlayback
-    {
-        private static ulong s_threadSeq;
-
-        private volatile bool _stopped;
-        private int _disposed;
-
-        public void StartAsync()
-        {
-            ulong seq = Interlocked.Increment(ref s_threadSeq);
-            var thread = new Thread(RunBlocking)
-            {
-                Name = $"EQXMedia.System.Windows.Extensions.Native.PulseAudio#{seq}",
-                IsBackground = true,
-            };
-            thread.Start();
-        }
-
-        public void RunBlocking()
-        {
-            if (_stopped || wav.DataLength <= 0 || wav.Channels is 0 or > 32)
-            {
-                return;
-            }
-
-            int format = ResolvePulseFormat(wav);
-            if (format < 0)
-            {
-                return;
-            }
-
-            var spec = new PaSampleSpec
-            {
-                Format = format,
-                Rate = (uint)wav.SampleRate,
-                Channels = (byte)wav.Channels,
-            };
-
-            int bytesPerFrame = wav.BlockAlign;
-            int chunkFrames = Math.Max(512, wav.SampleRate / 25); // ~40ms chunks for responsive Stop()
-            uint chunkBytes = (uint)(chunkFrames * bytesPerFrame);
-
-            // Pass null buffer attributes so PulseAudio / PipeWire / xrdp-sink negotiates
-            // sink-appropriate latency instead of stalling on undersized tlength values.
-            nint handle = OpenStream(api, ref spec);
-            if (handle == 0)
-            {
-                return;
-            }
-
-            if (_stopped)
-            {
-                api.SimpleFree(handle);
-                return;
-            }
-
-            try
-            {
-                int error = 0;
-                int totalBytes = wav.DataLength;
-
-                fixed (byte* basePtr = wav.RawWavBytes)
-                {
-                    byte* dataStart = basePtr + wav.DataOffset;
-                    do
-                    {
-                        int byteOffset = 0;
-                        while (!_stopped && byteOffset < totalBytes)
-                        {
-                            int bytesToWrite = Math.Min((int)chunkBytes, totalBytes - byteOffset);
-                            if (api.SimpleWrite(handle, dataStart + byteOffset, (nuint)bytesToWrite, &error) < 0)
-                            {
-                                return;
-                            }
-
-                            byteOffset += bytesToWrite;
-                        }
-                    }
-                    while (loop && !_stopped);
-                }
-
-                if (_stopped)
-                {
-                    api.SimpleFlush(handle, &error);
-                }
-                else
-                {
-                    api.SimpleDrain(handle, &error);
-                }
-            }
-            finally
-            {
-                api.SimpleFree(handle);
-            }
-        }
-
-        public void Stop()
-        {
-            _stopped = true;
-        }
-
-        public void Dispose()
-        {
-            if (Interlocked.Exchange(ref _disposed, 1) != 0)
-            {
-                return;
-            }
-
-            Stop();
         }
     }
 

@@ -10,7 +10,8 @@ Starting with .NET 6, `System.Windows.Extensions` throws `PlatformNotSupportedEx
 - **No external runtime dependencies:** Talks directly to native OS audio libraries (`winmm.dll`, `libpulse-simple`, `libasound`, `libc` OSS, `AudioToolbox`, `libaaudio.so`, and Web Audio). No SDL2, OpenAL, FFmpeg, or UI framework dependencies to ship or license.
 - **NativeAOT and trimming ready:** Compiled with `<IsAotCompatible>true</IsAotCompatible>` and zero reflection across `.NET 8`, `.NET 9`, `.NET 10`, and `.NET 11`. Consumers need no `ILLink.Descriptors.xml` or trimming workarounds.
 - **Thread-safe:** Designed for concurrent multithreaded playback, loading, property access, and disposal, including games and multi-window desktop apps playing overlapping audio.
-- **Verified quality:** Backed by a dedicated unit test suite (`System.Windows.Extensions.Native.Tests`) with 69 tests and >82% line coverage, including multithreaded concurrency stress tests and C-ABI native backend tests.
+- **Built-in software audio mixer:** All native backends share a 48 kHz stereo software mixer that resamples and mixes overlapping `Play`, `PlayLooping`, `PlaySync`, and synthesized `SystemSounds` calls onto a single output stream per backend, while the browser backend mixes natively via Web Audio's shared `AudioContext`.
+- **Verified quality:** Backed by a dedicated unit test suite (`System.Windows.Extensions.Native.Tests`) with 91 tests, including mixer, multithreaded concurrency, and C-ABI native backend tests.
 
 ## Supported Platforms & Backends
 
@@ -41,7 +42,7 @@ On Linux and FreeBSD, optional sound servers are probed at runtime via `NativeLi
 - Uncompressed PCM: **8-bit, 16-bit, 24-bit, and 32-bit** (mono and multi-channel)
 - IEEE Floating Point: **32-bit float**
 - `WAVE_FORMAT_EXTENSIBLE` (`0xFFFE`) containers and non-standard/padded chunks (such as `JUNK` or `LIST`)
-- Automatic on-the-fly PCM16 conversion where a platform backend requires it (such as 32-bit float on OSS or 8/24/32-bit integer PCM on Android AAudio)
+- Automatic on-the-fly resampling (48 kHz stereo), mono-to-stereo expansion, and Float32 / PCM16 output conversion via the built-in software mixer (`AudioMixer`) across all native backends
 
 ## Getting Started
 
@@ -91,16 +92,16 @@ musicPlayer.LoadAsync();
 musicPlayer.Stop();
 ```
 
-## OS Audio Layer & Multi-Process Mixing
+## In-Process Software Mixer & Multi-Process Mixing
 
-Each backend uses the host OS's shared audio pipeline so multiple applications using `System.Windows.Extensions.Native` can run and play audio simultaneously:
+All native backends share a built-in 48 kHz stereo software mixer (`AudioMixer` / `AudioMixerVoice`) that mixes overlapping `Play`, `PlayLooping`, `PlaySync`, and synthesized `PlaySystemSound` calls onto a single native output stream per backend, while each backend also integrates with the host OS's shared audio pipeline for multi-process mixing:
 
-- **Windows (`WinMM`):** Routes through Windows' shared WASAPI mixer, allowing multiple processes to mix concurrently.
-- **Linux (`PulseAudio` / `PipeWire`, `ALSA`, `OSS`):** PulseAudio and `pipewire-pulse` provide full multi-process mixing, per-application volume control, and Bluetooth/USB sink routing. The backend automatically reports the host app's `AssemblyProductAttribute` (falling back to entry assembly or process name) and sets `application.icon_name` via native `PULSE_PROP` so desktop mixers display the right app name and icon. On minimal systems without PulseAudio/PipeWire that fall back to ALSA `"default"`, concurrent mixing works when `dmix` is configured; raw hardware ALSA devices without `dmix` may return `EBUSY` to a second process.
-- **FreeBSD (`PulseAudio` / `PipeWire`, `OSS`):** Prefers PulseAudio/PipeWire when a desktop sound server is running and falls back to FreeBSD's kernel OSS (`/dev/dsp`), whose built-in `vchans` support concurrent multi-process mixing.
-- **macOS & iOS (`AudioQueue`):** CoreAudio mixes multiple apps concurrently on macOS. On iOS, the backend activates `AVAudioSessionCategoryPlayback` (without `MixWithOthers`, starting playback pauses background music apps, which is standard iOS behavior).
-- **Android & Android TV (`AAudio`):** Opens output streams with `AAUDIO_SHARING_MODE_SHARED`, allowing Android's `AudioFlinger` to mix audio across concurrent apps without blocking, backed by a bounded background worker pool.
-- **Browser / WebAssembly (`Web Audio API`):** Each browser tab uses its own isolated `AudioContext`, and the browser mixes audio across tabs automatically. Note that `PlaySync()` dispatches asynchronously in the browser since the browser main thread cannot block synchronously on Web Audio.
+- **Windows (`WinMM`):** Mixes concurrent playbacks onto a single triple-buffered PCM16 `waveOut` handle routed through Windows' shared WASAPI mixer, allowing multiple processes to mix concurrently.
+- **Linux (`PulseAudio` / `PipeWire`, `ALSA`, `OSS`):** PulseAudio and `pipewire-pulse` receive a single Float32LE mixed stream with full multi-process mixing, per-application volume control, and Bluetooth/USB sink routing. The backend automatically reports the host app's `AssemblyProductAttribute` (falling back to entry assembly or process name) and sets `application.icon_name` via native `PULSE_PROP` so desktop mixers display the right app name and icon. ALSA (`"default"`) and OSS (`/dev/dsp`) fallbacks mix concurrent in-process sounds onto a single PCM16 stream; multi-process mixing works when `dmix` (ALSA) or kernel `vchans` (OSS) are enabled.
+- **FreeBSD (`PulseAudio` / `PipeWire`, `OSS`):** Prefers PulseAudio/PipeWire (Float32LE mixer stream) when a desktop sound server is running and falls back to FreeBSD's kernel OSS (`/dev/dsp`, PCM16 mixer stream), whose built-in `vchans` support concurrent multi-process mixing.
+- **macOS & iOS (`AudioQueue`):** Pulls mixed Float32 audio into a single shared CoreAudio `AudioQueue` per backend. CoreAudio mixes multiple apps concurrently on macOS; on iOS, the backend activates `AVAudioSessionCategoryPlayback` (standard iOS behavior).
+- **Android & Android TV (`AAudio`):** Opens a single shared Float32 output stream with `AAUDIO_SHARING_MODE_SHARED`, mixing concurrent in-process playbacks through the built-in software mixer while allowing Android's `AudioFlinger` to mix audio across concurrent apps without blocking.
+- **Browser / WebAssembly (`Web Audio API`):** Uses a single shared `AudioContext` per tab, natively mixing unlimited concurrent `AudioBufferSourceNode` and `OscillatorNode` playbacks on the browser's audio rendering thread. Note that `PlaySync()` dispatches asynchronously in the browser since the browser main thread cannot block synchronously on Web Audio.
 
 ## Engineering Guarantees
 
@@ -120,6 +121,10 @@ dotnet test tests/System.Windows.Extensions.Native.Tests/System.Windows.Extensio
 # Run tests with code coverage
 dotnet test tests/System.Windows.Extensions.Native.Tests/System.Windows.Extensions.Native.Tests.csproj --collect:"XPlat Code Coverage"
 ```
+
+## Changelog
+
+See [CHANGELOG.md](CHANGELOG.md) for the full release history.
 
 ## License
 

@@ -69,12 +69,12 @@ public sealed unsafe class PulseAudioBackendTests
     }
 
     [Theory]
-    [InlineData(1, 8, 0)]
-    [InlineData(1, 16, 3)]
-    [InlineData(1, 24, 9)]
-    [InlineData(1, 32, 7)]
-    [InlineData(3, 32, 5)]
-    public void PlaySync_AllSupportedWavFormats_WritesAndDrains(ushort audioFormat, ushort bitsPerSample, int expectedPaFormat)
+    [InlineData(1, 8)]
+    [InlineData(1, 16)]
+    [InlineData(1, 24)]
+    [InlineData(1, 32)]
+    [InlineData(3, 32)]
+    public void PlaySync_AllSupportedWavFormats_WritesAndDrains(ushort audioFormat, ushort bitsPerSample)
     {
         ResetState();
         var backend = new PulseAudioBackend(CreateMockApi());
@@ -83,7 +83,7 @@ public sealed unsafe class PulseAudioBackendTests
         backend.PlaySync(wav);
 
         Assert.Equal(1, s_openCount);
-        Assert.Equal(expectedPaFormat, s_lastFormat);
+        Assert.Equal(5, s_lastFormat); // Mixer outputs Float32LE
         Assert.True(s_writeCount > 0);
         Assert.Equal(1, s_drainCount);
         Assert.Equal(1, s_freeCount);
@@ -139,6 +139,30 @@ public sealed unsafe class PulseAudioBackendTests
         backend.PlaySystemSound(SystemSoundKind.Hand);
         SpinWait.SpinUntil(() => Volatile.Read(ref s_freeCount) >= 1, TimeSpan.FromSeconds(2));
         Assert.True(Volatile.Read(ref s_openCount) >= 1);
+    }
+
+    [Fact]
+    public void ConcurrentPlayCalls_ShareSinglePulseStream()
+    {
+        ResetState();
+        var backend = new PulseAudioBackend(CreateMockApi());
+        WavAudioData loopWav = AlsaAudioBackendTests.CreateTestWav(1, 2, 44100, 16, frames: 2048);
+        WavAudioData sfxWav = AlsaAudioBackendTests.CreateTestWav(1, 1, 22050, 16, frames: 600);
+
+        using IAudioPlayback music = backend.Play(loopWav, loop: true);
+        SpinWait.SpinUntil(() => Volatile.Read(ref s_writeCount) >= 1, TimeSpan.FromSeconds(2));
+
+        using IAudioPlayback sfx1 = backend.Play(sfxWav, loop: false);
+        using IAudioPlayback sfx2 = backend.Play(sfxWav, loop: false);
+        backend.PlaySystemSound(SystemSoundKind.Beep);
+        backend.PlaySync(sfxWav);
+
+        Assert.Equal(1, Volatile.Read(ref s_openCount));
+
+        music.Stop();
+        SpinWait.SpinUntil(() => Volatile.Read(ref s_freeCount) >= 1, TimeSpan.FromSeconds(2));
+        Assert.Equal(1, Volatile.Read(ref s_openCount));
+        Assert.Equal(1, Volatile.Read(ref s_freeCount));
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
