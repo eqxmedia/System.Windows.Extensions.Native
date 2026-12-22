@@ -8,8 +8,7 @@ internal sealed unsafe class WindowsAudioBackend : IAudioBackend
     private const uint WaveMapper = 0xFFFFFFFF;
     private const uint CallbackEvent = 0x00050000;
     private const uint WhdrDone = 0x00000001;
-    private const uint WhdrBeginLoop = 0x00000004;
-    private const uint WhdrEndLoop = 0x00000008;
+    private const int BufferCount = 3;
 
     private const uint MbOk = 0x00000000;
     private const uint MbIconHand = 0x00000010;
@@ -17,17 +16,33 @@ internal sealed unsafe class WindowsAudioBackend : IAudioBackend
     private const uint MbIconExclamation = 0x00000030;
     private const uint MbIconAsterisk = 0x00000040;
 
+    private static ulong s_threadSeq;
+
+    private readonly AudioMixer _mixer = new();
+    private readonly object _streamLock = new();
+
     public IAudioPlayback Play(WavAudioData wav, bool loop)
     {
-        var playback = new WindowsWaveOutPlayback(wav, loop);
-        playback.StartAsync();
-        return playback;
+        if (!AudioMixerVoice.IsSupportedWav(wav))
+        {
+            return NullAudioPlayback.Instance;
+        }
+
+        var voice = new AudioMixerVoice(wav, loop);
+        EnqueueVoice(voice);
+        return voice;
     }
 
     public void PlaySync(WavAudioData wav)
     {
-        using var playback = new WindowsWaveOutPlayback(wav, loop: false);
-        playback.RunBlocking();
+        if (!AudioMixerVoice.IsSupportedWav(wav))
+        {
+            return;
+        }
+
+        using var voice = new AudioMixerVoice(wav, loop: false);
+        EnqueueVoice(voice);
+        voice.Wait();
     }
 
     public void PlaySystemSound(SystemSoundKind kind)
@@ -44,156 +59,185 @@ internal sealed unsafe class WindowsAudioBackend : IAudioBackend
         MessageBeep(flags);
     }
 
-    private sealed class WindowsWaveOutPlayback : IAudioPlayback
+    private void EnqueueVoice(AudioMixerVoice voice)
     {
-        private static ulong s_threadSeq;
-
-        private readonly WavAudioData _wav;
-        private readonly bool _loop;
-        private readonly object _sync = new();
-        private nint _doneEvent;
-        private volatile bool _stopped;
-        private int _disposed;
-
-        public WindowsWaveOutPlayback(WavAudioData wav, bool loop)
-        {
-            _wav = wav;
-            _loop = loop;
-        }
-
-        public void StartAsync()
+        if (_mixer.Enqueue(voice))
         {
             ulong seq = Interlocked.Increment(ref s_threadSeq);
-            var thread = new Thread(RunBlocking)
+            var thread = new Thread(RunMixerLoop)
             {
                 Name = $"EQXMedia.System.Windows.Extensions.Native.WinMM#{seq}",
                 IsBackground = true,
             };
             thread.Start();
         }
+    }
 
-        public void RunBlocking()
+    private void RunMixerLoop()
+    {
+        lock (_streamLock)
         {
-            if (_stopped || _wav.DataLength <= 0)
-            {
-                return;
-            }
-
             nint evt = CreateEventW(0, bManualReset: false, bInitialState: false, null);
             if (evt == 0)
             {
+                _mixer.FailAllVoices();
                 return;
             }
 
-            lock (_sync)
-            {
-                if (_stopped)
-                {
-                    CloseHandle(evt);
-                    return;
-                }
-
-                _doneEvent = evt;
-            }
+            const ushort BitsPerSample = 16;
+            const ushort BlockAlign = AudioMixer.Channels * (BitsPerSample / 8);
 
             var format = new WaveFormatEx
             {
-                FormatTag = _wav.AudioFormat,
-                Channels = _wav.Channels,
-                SamplesPerSec = (uint)_wav.SampleRate,
-                AvgBytesPerSec = (uint)_wav.ByteRate,
-                BlockAlign = _wav.BlockAlign,
-                BitsPerSample = _wav.BitsPerSample,
+                FormatTag = 1, // WAVE_FORMAT_PCM
+                Channels = AudioMixer.Channels,
+                SamplesPerSec = AudioMixer.SampleRate,
+                AvgBytesPerSec = AudioMixer.SampleRate * BlockAlign,
+                BlockAlign = BlockAlign,
+                BitsPerSample = BitsPerSample,
                 ExtraSize = 0,
             };
 
-            nint hWaveOut = 0;
-            uint openResult = waveOutOpen(out hWaveOut, WaveMapper, ref format, evt, 0, CallbackEvent);
+            uint openResult = waveOutOpen(out nint hWaveOut, WaveMapper, ref format, evt, 0, CallbackEvent);
             if (openResult != 0 || hWaveOut == 0)
             {
-                CleanupEvent(evt);
+                CloseHandle(evt);
+                _mixer.FailAllVoices();
                 return;
             }
 
-            if (_stopped)
-            {
-                waveOutClose(hWaveOut);
-                CleanupEvent(evt);
-                return;
-            }
+            bool anyStoppedByCaller = false;
+            bool wroteAny = false;
+            bool writeFailed = false;
 
-            GCHandle pcmPin = GCHandle.Alloc(_wav.RawWavBytes, GCHandleType.Pinned);
+            var mixBuffer = new float[AudioMixer.ChunkSamples];
+            var pcmBuffers = new short[BufferCount][];
+            var pins = new GCHandle[BufferCount];
+            var prepared = new bool[BufferCount];
+            var inFlight = new bool[BufferCount];
+            WaveHdr* headers = (WaveHdr*)NativeMemory.AllocZeroed(BufferCount, (nuint)sizeof(WaveHdr));
+            uint hdrSize = (uint)sizeof(WaveHdr);
+            uint bufferBytes = (uint)(AudioMixer.ChunkSamples * sizeof(short));
+
             try
             {
-                nint dataPtr = pcmPin.AddrOfPinnedObject() + _wav.DataOffset;
-                var header = new WaveHdr
+                for (int i = 0; i < BufferCount; i++)
                 {
-                    Data = dataPtr,
-                    BufferLength = (uint)_wav.DataLength,
-                    Flags = _loop ? (WhdrBeginLoop | WhdrEndLoop) : 0,
-                    Loops = _loop ? uint.MaxValue : 0,
-                };
+                    pcmBuffers[i] = new short[AudioMixer.ChunkSamples];
+                    pins[i] = GCHandle.Alloc(pcmBuffers[i], GCHandleType.Pinned);
+                    headers[i].Data = pins[i].AddrOfPinnedObject();
+                    headers[i].BufferLength = bufferBytes;
 
-                uint hdrSize = (uint)sizeof(WaveHdr);
-                if (waveOutPrepareHeader(hWaveOut, &header, hdrSize) == 0)
-                {
-                    try
+                    if (waveOutPrepareHeader(hWaveOut, &headers[i], hdrSize) != 0)
                     {
-                        if (!_stopped && waveOutWrite(hWaveOut, &header, hdrSize) == 0)
+                        writeFailed = true;
+                        return;
+                    }
+
+                    prepared[i] = true;
+                }
+
+                while (true)
+                {
+                    int slot = -1;
+                    while (slot < 0)
+                    {
+                        for (int i = 0; i < BufferCount; i++)
                         {
-                            while (!_stopped && (Volatile.Read(ref header.Flags) & WhdrDone) == 0)
+                            if (!inFlight[i] || (Volatile.Read(ref headers[i].Flags) & WhdrDone) != 0)
                             {
-                                WaitForSingleObject(evt, 100);
+                                inFlight[i] = false;
+                                slot = i;
+                                break;
                             }
                         }
+
+                        if (slot < 0)
+                        {
+                            WaitForSingleObject(evt, 25);
+                        }
                     }
-                    finally
+
+                    bool hasChunk = _mixer.MixNextChunk(mixBuffer, AudioMixer.ChunkFrames, out bool stoppedInChunk);
+                    anyStoppedByCaller |= stoppedInChunk;
+                    if (!hasChunk)
+                    {
+                        break;
+                    }
+
+                    AudioMixer.ConvertFloatToInt16(mixBuffer, pcmBuffers[slot]);
+
+                    if (waveOutWrite(hWaveOut, &headers[slot], hdrSize) != 0)
+                    {
+                        writeFailed = true;
+                        break;
+                    }
+
+                    inFlight[slot] = true;
+                    wroteAny = true;
+                    _mixer.FinishChunk();
+                }
+
+                if (!writeFailed)
+                {
+                    if (anyStoppedByCaller)
                     {
                         waveOutReset(hWaveOut);
-                        waveOutUnprepareHeader(hWaveOut, &header, hdrSize);
+                    }
+                    else if (wroteAny)
+                    {
+                        while (true)
+                        {
+                            bool anyPending = false;
+                            for (int i = 0; i < BufferCount; i++)
+                            {
+                                if (inFlight[i] && (Volatile.Read(ref headers[i].Flags) & WhdrDone) == 0)
+                                {
+                                    anyPending = true;
+                                    break;
+                                }
+                            }
+
+                            if (!anyPending)
+                            {
+                                break;
+                            }
+
+                            WaitForSingleObject(evt, 50);
+                        }
                     }
                 }
             }
             finally
             {
-                pcmPin.Free();
+                waveOutReset(hWaveOut);
+
+                for (int i = 0; i < BufferCount; i++)
+                {
+                    if (prepared[i])
+                    {
+                        waveOutUnprepareHeader(hWaveOut, &headers[i], hdrSize);
+                    }
+                }
+
+                NativeMemory.Free(headers);
+
+                for (int i = 0; i < BufferCount; i++)
+                {
+                    if (pins[i].IsAllocated)
+                    {
+                        pins[i].Free();
+                    }
+                }
+
                 waveOutClose(hWaveOut);
-                CleanupEvent(evt);
-            }
-        }
-
-        public void Stop()
-        {
-            _stopped = true;
-            lock (_sync)
-            {
-                if (_doneEvent != 0)
-                {
-                    SetEvent(_doneEvent);
-                }
-            }
-        }
-
-        public void Dispose()
-        {
-            if (Interlocked.Exchange(ref _disposed, 1) != 0)
-            {
-                return;
-            }
-
-            Stop();
-        }
-
-        private void CleanupEvent(nint evt)
-        {
-            lock (_sync)
-            {
-                if (_doneEvent == evt)
-                {
-                    _doneEvent = 0;
-                }
-
                 CloseHandle(evt);
+                _mixer.CompleteDeferred();
+
+                if (writeFailed)
+                {
+                    _mixer.FailAllVoices();
+                }
             }
         }
     }
@@ -246,9 +290,6 @@ internal sealed unsafe class WindowsAudioBackend : IAudioBackend
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
     private static extern nint CreateEventW(nint securityAttributes, bool bManualReset, bool bInitialState, string? name);
-
-    [DllImport("kernel32.dll")]
-    private static extern bool SetEvent(nint handle);
 
     [DllImport("kernel32.dll")]
     private static extern uint WaitForSingleObject(nint handle, uint milliseconds);

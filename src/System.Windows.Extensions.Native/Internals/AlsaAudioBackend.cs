@@ -7,16 +7,14 @@ internal sealed unsafe class AlsaAudioBackend : IAudioBackend
 {
     private const int SndPcmStreamPlayback = 0;
     private const int SndPcmAccessRwInterleaved = 3;
-
-    private const int SndPcmFormatU8 = 1;
     private const int SndPcmFormatS16Le = 2;
-    private const int SndPcmFormatS32Le = 10;
-    private const int SndPcmFormatFloatLe = 14;
-    private const int SndPcmFormatS243Le = 32;
 
     private static readonly AlsaApi? s_api = AlsaApi.TryLoad();
+    private static ulong s_threadSeq;
 
     private readonly AlsaApi? _api;
+    private readonly AudioMixer _mixer = new();
+    private readonly object _streamLock = new();
 
     public AlsaAudioBackend()
         : this(s_api)
@@ -32,25 +30,26 @@ internal sealed unsafe class AlsaAudioBackend : IAudioBackend
 
     public IAudioPlayback Play(WavAudioData wav, bool loop)
     {
-        if (_api is null)
+        if (_api is null || !AudioMixerVoice.IsSupportedWav(wav))
         {
             return NullAudioPlayback.Instance;
         }
 
-        var playback = new AlsaPlayback(_api, wav, loop);
-        playback.StartAsync();
-        return playback;
+        var voice = new AudioMixerVoice(wav, loop);
+        EnqueueVoice(voice);
+        return voice;
     }
 
     public void PlaySync(WavAudioData wav)
     {
-        if (_api is null)
+        if (_api is null || !AudioMixerVoice.IsSupportedWav(wav))
         {
             return;
         }
 
-        using var playback = new AlsaPlayback(_api, wav, loop: false);
-        playback.RunBlocking();
+        using var voice = new AudioMixerVoice(wav, loop: false);
+        EnqueueVoice(voice);
+        voice.Wait();
     }
 
     public void PlaySystemSound(SystemSoundKind kind)
@@ -64,60 +63,37 @@ internal sealed unsafe class AlsaAudioBackend : IAudioBackend
         Play(tone, loop: false);
     }
 
-    private static int ResolveAlsaFormat(WavAudioData wav)
+    private void EnqueueVoice(AudioMixerVoice voice)
     {
-        if (wav.IsIeeeFloat && wav.BitsPerSample == 32)
-        {
-            return SndPcmFormatFloatLe;
-        }
-
-        return wav.BitsPerSample switch
-        {
-            8 => SndPcmFormatU8,
-            16 => SndPcmFormatS16Le,
-            24 => SndPcmFormatS243Le,
-            32 => SndPcmFormatS32Le,
-            _ => -1,
-        };
-    }
-
-    private sealed class AlsaPlayback(AlsaApi api, WavAudioData wav, bool loop) : IAudioPlayback
-    {
-        private static ulong s_threadSeq;
-
-        private volatile bool _stopped;
-        private int _disposed;
-
-        public void StartAsync()
+        if (_mixer.Enqueue(voice))
         {
             ulong seq = Interlocked.Increment(ref s_threadSeq);
-            var thread = new Thread(RunBlocking)
+            var thread = new Thread(RunMixerLoop)
             {
                 Name = $"EQXMedia.System.Windows.Extensions.Native.ALSA#{seq}",
                 IsBackground = true,
             };
             thread.Start();
         }
+    }
 
-        public void RunBlocking()
+    private void RunMixerLoop()
+    {
+        if (_api is null)
         {
-            if (_stopped || wav.DataLength <= 0)
-            {
-                return;
-            }
+            _mixer.FailAllVoices();
+            return;
+        }
 
-            int format = ResolveAlsaFormat(wav);
-            if (format < 0)
-            {
-                return;
-            }
-
+        lock (_streamLock)
+        {
             nint handle = 0;
             nint deviceNamePtr = Marshal.StringToHGlobalAnsi("default");
             try
             {
-                if (api.PcmOpen(&handle, deviceNamePtr, SndPcmStreamPlayback, 0) < 0 || handle == 0)
+                if (_api.PcmOpen(&handle, deviceNamePtr, SndPcmStreamPlayback, 0) < 0 || handle == 0)
                 {
+                    _mixer.FailAllVoices();
                     return;
                 }
             }
@@ -126,39 +102,54 @@ internal sealed unsafe class AlsaAudioBackend : IAudioBackend
                 Marshal.FreeHGlobal(deviceNamePtr);
             }
 
-            if (_stopped)
-            {
-                api.PcmClose(handle);
-                return;
-            }
+            bool anyStoppedByCaller = false;
+            bool wroteAny = false;
+            bool writeFailed = false;
+            var mixBuffer = new float[AudioMixer.ChunkSamples];
+            var pcmBuffer = new short[AudioMixer.ChunkSamples];
 
             try
             {
-                if (api.PcmSetParams(handle, format, SndPcmAccessRwInterleaved, wav.Channels, (uint)wav.SampleRate, 1, 50000) < 0)
+                if (_api.PcmSetParams(
+                        handle,
+                        SndPcmFormatS16Le,
+                        SndPcmAccessRwInterleaved,
+                        AudioMixer.Channels,
+                        AudioMixer.SampleRate,
+                        1,
+                        50000) < 0)
                 {
+                    writeFailed = true;
                     return;
                 }
 
-                int bytesPerFrame = wav.BlockAlign;
-                int totalFrames = wav.DataLength / bytesPerFrame;
-                int chunkFrames = Math.Max(256, wav.SampleRate / 50); // ~20ms chunks for responsive Stop()
-
-                fixed (byte* basePtr = wav.RawWavBytes)
+                while (true)
                 {
-                    byte* dataStart = basePtr + wav.DataOffset;
-                    do
+                    bool hasChunk = _mixer.MixNextChunk(mixBuffer, AudioMixer.ChunkFrames, out bool stoppedInChunk);
+                    anyStoppedByCaller |= stoppedInChunk;
+                    if (!hasChunk)
+                    {
+                        break;
+                    }
+
+                    AudioMixer.ConvertFloatToInt16(mixBuffer, pcmBuffer);
+
+                    fixed (short* pcmPtr = pcmBuffer)
                     {
                         int frameOffset = 0;
-                        while (!_stopped && frameOffset < totalFrames)
+                        while (frameOffset < AudioMixer.ChunkFrames)
                         {
-                            int framesToWrite = Math.Min(chunkFrames, totalFrames - frameOffset);
-                            byte* chunkPtr = dataStart + (frameOffset * bytesPerFrame);
-                            nint written = api.PcmWriteI(handle, chunkPtr, (nuint)framesToWrite);
+                            nint written = _api.PcmWriteI(
+                                handle,
+                                pcmPtr + (frameOffset * AudioMixer.Channels),
+                                (nuint)(AudioMixer.ChunkFrames - frameOffset));
+
                             if (written < 0)
                             {
-                                if (api.PcmRecover(handle, (int)written, 1) < 0)
+                                if (_api.PcmRecover(handle, (int)written, 1) < 0)
                                 {
-                                    return;
+                                    writeFailed = true;
+                                    break;
                                 }
 
                                 continue;
@@ -167,37 +158,38 @@ internal sealed unsafe class AlsaAudioBackend : IAudioBackend
                             frameOffset += (int)written;
                         }
                     }
-                    while (loop && !_stopped);
+
+                    if (writeFailed)
+                    {
+                        break;
+                    }
+
+                    wroteAny = true;
+                    _mixer.FinishChunk();
                 }
 
-                if (_stopped)
+                if (!writeFailed)
                 {
-                    api.PcmDrop(handle);
-                }
-                else
-                {
-                    api.PcmDrain(handle);
+                    if (anyStoppedByCaller)
+                    {
+                        _api.PcmDrop(handle);
+                    }
+                    else if (wroteAny)
+                    {
+                        _api.PcmDrain(handle);
+                    }
                 }
             }
             finally
             {
-                api.PcmClose(handle);
+                _api.PcmClose(handle);
+                _mixer.CompleteDeferred();
+
+                if (writeFailed)
+                {
+                    _mixer.FailAllVoices();
+                }
             }
-        }
-
-        public void Stop()
-        {
-            _stopped = true;
-        }
-
-        public void Dispose()
-        {
-            if (Interlocked.Exchange(ref _disposed, 1) != 0)
-            {
-                return;
-            }
-
-            Stop();
         }
     }
 

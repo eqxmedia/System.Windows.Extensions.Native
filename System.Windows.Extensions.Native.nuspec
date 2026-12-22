@@ -2,7 +2,7 @@
 <package xmlns="http://schemas.microsoft.com/packaging/2013/05/nuspec.xsd">
   <metadata>
     <id>EQXMedia.System.Windows.Extensions.Native</id>
-    <version>1.0.0</version>
+    <version>1.1.0</version>
     <title>System.Windows.Extensions.Native</title>
     <authors>Jarno Kamminga</authors>
     <owners>EQX Media B.V.</owners>
@@ -12,9 +12,9 @@
     <icon>icon.png</icon>
     <readme>README.md</readme>
     <description>A cross-platform, binary-compatible, NativeAOT- and trimming-compatible drop-in replacement for System.Windows.Extensions (System.Media) with zero third-party dependencies and zero reflection. Run existing SoundPlayer, SystemSound, and SystemSounds code unmodified across Windows (WinMM), Linux (PulseAudio/PipeWire, ALSA, and OSS with automatic detection), FreeBSD (PulseAudio/PipeWire with automatic OSS fallback), macOS and iOS (AudioQueue), Android (NDK AAudio), and WebAssembly / Browser (Web Audio API).</description>
-    <releaseNotes>Initial multi-platform, NativeAOT-compatible release for .NET 8, .NET 9, .NET 10, and .NET 11 (including WebAssembly / Browser) with native OS audio backends for SoundPlayer, SystemSound, and SystemSounds, including automatic PulseAudio/PipeWire, ALSA, and OSS detection on Linux and FreeBSD.</releaseNotes>
+    <releaseNotes>Added a shared 48 kHz stereo software audio mixer across all native backends (Windows WinMM, Linux PulseAudio/PipeWire, ALSA, OSS, macOS/iOS CoreAudio AudioQueue, and Android AAudio) so concurrent Play, PlayLooping, PlaySync, and synthesized SystemSounds calls mix cleanly onto a single output stream per backend, with automatic resampling and PCM/IEEE float format conversion.</releaseNotes>
     <copyright>Copyright © 2026 EQX Media B.V.</copyright>
-    <tags>System.Windows.Extensions System.Media SoundPlayer SystemSounds SystemSound Audio WAV AOT NativeAOT Trimming PulseAudio PipeWire ALSA OSS FreeBSD AAudio Cross-Platform Linux macOS Windows Android iOS WebAssembly WASM</tags>
+    <tags>System.Windows.Extensions System.Media SoundPlayer SystemSounds SystemSound Audio AudioMixer Mixer Mixing Resampling Polyphonic WAV PCM AOT NativeAOT Trimming WinMM PulseAudio PipeWire ALSA OSS FreeBSD CoreAudio AudioQueue AAudio WebAudio Cross-Platform Linux macOS Windows Android iOS WebAssembly WASM</tags>
     <repository type="git" url="https://github.com/eqxmedia/System.Windows.Extensions.Native.git" />
 
     <dependencies>
@@ -37,42 +37,34 @@
 
     <!-- .NET 8.0 (Windows, Linux, FreeBSD, macOS, Android, iOS, Mac Catalyst, tvOS) -->
     <file src="bin\Release\net8.0\System.Windows.Extensions.Native.dll" target="lib\net8.0\System.Windows.Extensions.Native.dll" />
-    <file src="bin\Release\net8.0\System.Windows.Extensions.Native.pdb" target="lib\net8.0\System.Windows.Extensions.Native.pdb" />
     <file src="bin\Release\net8.0\System.Windows.Extensions.Native.xml" target="lib\net8.0\System.Windows.Extensions.Native.xml" />
 
     <!-- .NET 8.0 Browser / WebAssembly -->
     <file src="bin\Release\net8.0-browser\System.Windows.Extensions.Native.dll" target="lib\net8.0-browser1.0\System.Windows.Extensions.Native.dll" />
-    <file src="bin\Release\net8.0-browser\System.Windows.Extensions.Native.pdb" target="lib\net8.0-browser1.0\System.Windows.Extensions.Native.pdb" />
     <file src="bin\Release\net8.0-browser\System.Windows.Extensions.Native.xml" target="lib\net8.0-browser1.0\System.Windows.Extensions.Native.xml" />
 
     <!-- .NET 9.0 (Windows, Linux, FreeBSD, macOS, Android, iOS, Mac Catalyst, tvOS) -->
     <file src="bin\Release\net9.0\System.Windows.Extensions.Native.dll" target="lib\net9.0\System.Windows.Extensions.Native.dll" />
-    <file src="bin\Release\net9.0\System.Windows.Extensions.Native.pdb" target="lib\net9.0\System.Windows.Extensions.Native.pdb" />
     <file src="bin\Release\net9.0\System.Windows.Extensions.Native.xml" target="lib\net9.0\System.Windows.Extensions.Native.xml" />
 
     <!-- .NET 9.0 Browser / WebAssembly -->
     <file src="bin\Release\net9.0-browser\System.Windows.Extensions.Native.dll" target="lib\net9.0-browser1.0\System.Windows.Extensions.Native.dll" />
-    <file src="bin\Release\net9.0-browser\System.Windows.Extensions.Native.pdb" target="lib\net9.0-browser1.0\System.Windows.Extensions.Native.pdb" />
     <file src="bin\Release\net9.0-browser\System.Windows.Extensions.Native.xml" target="lib\net9.0-browser1.0\System.Windows.Extensions.Native.xml" />
 
     <!-- .NET 10.0 (Windows, Linux, FreeBSD, macOS, Android, iOS, Mac Catalyst, tvOS) -->
     <file src="bin\Release\net10.0\System.Windows.Extensions.Native.dll" target="lib\net10.0\System.Windows.Extensions.Native.dll" />
-    <file src="bin\Release\net10.0\System.Windows.Extensions.Native.pdb" target="lib\net10.0\System.Windows.Extensions.Native.pdb" />
     <file src="bin\Release\net10.0\System.Windows.Extensions.Native.xml" target="lib\net10.0\System.Windows.Extensions.Native.xml" />
 
     <!-- .NET 10.0 Browser / WebAssembly -->
     <file src="bin\Release\net10.0-browser\System.Windows.Extensions.Native.dll" target="lib\net10.0-browser1.0\System.Windows.Extensions.Native.dll" />
-    <file src="bin\Release\net10.0-browser\System.Windows.Extensions.Native.pdb" target="lib\net10.0-browser1.0\System.Windows.Extensions.Native.pdb" />
     <file src="bin\Release\net10.0-browser\System.Windows.Extensions.Native.xml" target="lib\net10.0-browser1.0\System.Windows.Extensions.Native.xml" />
 
     <!-- .NET 11.0 (Windows, Linux, FreeBSD, macOS, Android, iOS, Mac Catalyst, tvOS) -->
     <file src="bin\Release\net11.0\System.Windows.Extensions.Native.dll" target="lib\net11.0\System.Windows.Extensions.Native.dll" />
-    <file src="bin\Release\net11.0\System.Windows.Extensions.Native.pdb" target="lib\net11.0\System.Windows.Extensions.Native.pdb" />
     <file src="bin\Release\net11.0\System.Windows.Extensions.Native.xml" target="lib\net11.0\System.Windows.Extensions.Native.xml" />
 
     <!-- .NET 11.0 Browser / WebAssembly -->
     <file src="bin\Release\net11.0-browser\System.Windows.Extensions.Native.dll" target="lib\net11.0-browser1.0\System.Windows.Extensions.Native.dll" />
-    <file src="bin\Release\net11.0-browser\System.Windows.Extensions.Native.pdb" target="lib\net11.0-browser1.0\System.Windows.Extensions.Native.pdb" />
     <file src="bin\Release\net11.0-browser\System.Windows.Extensions.Native.xml" target="lib\net11.0-browser1.0\System.Windows.Extensions.Native.xml" />
   </files>
 </package>

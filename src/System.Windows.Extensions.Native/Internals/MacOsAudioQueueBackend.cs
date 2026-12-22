@@ -5,25 +5,16 @@ internal sealed class MacOsAudioQueueBackend : IAudioBackend
 {
     private const uint KSystemSoundIdUserPreferredAlert = 0x00001000;
 
+    private readonly AppleAudioQueuePlayer _player = new();
+
     public IAudioPlayback Play(WavAudioData wav, bool loop)
     {
-        var player = new AppleAudioQueuePlayer(wav, loop);
-        if (!player.Start())
-        {
-            player.Dispose();
-            return NullAudioPlayback.Instance;
-        }
-
-        return player;
+        return _player.Play(wav, loop);
     }
 
     public void PlaySync(WavAudioData wav)
     {
-        using var player = new AppleAudioQueuePlayer(wav, loop: false);
-        if (player.Start())
-        {
-            player.WaitForCompletion();
-        }
+        _player.PlaySync(wav);
     }
 
     public void PlaySystemSound(SystemSoundKind kind)
