@@ -38,7 +38,7 @@ Follow Microsoft's official C# Coding Conventions, `dotnet/runtime` C# coding st
 
 ## Zero-Dependency Native OS Backend Architecture
 - **Zero External Dependencies**: Keep this library dependency-free (no third-party NuGet packages and no UI framework references such as Avalonia).
-- **Isolated Backends**: Keep each native audio backend in its own internal class implementing `IAudioBackend` / `IAudioPlayback` (`WindowsAudioBackend`, `PulseAudioBackend`, `AlsaAudioBackend`, `OssAudioBackend`, `MacOsAudioQueueBackend`, `IosAudioBackend`, `AppleAudioQueuePlayer`, `AndroidAudioBackend`, `BrowserAudioBackend`).
+- **Isolated Backends & Shared Mixer**: Keep each native audio backend in its own internal class implementing `IAudioBackend` / `IAudioPlayback` (`WindowsAudioBackend`, `PulseAudioBackend`, `AlsaAudioBackend`, `OssAudioBackend`, `MacOsAudioQueueBackend`, `IosAudioBackend`, `AppleAudioQueuePlayer`, `AndroidAudioBackend`, `BrowserAudioBackend`). All native (`#if !BROWSER`) backends must route playback through the shared `AudioMixer` / `AudioMixerVoice` (48 kHz stereo) so concurrent `Play`, `PlayLooping`, `PlaySync`, and synthesized `PlaySystemSound` calls mix onto a single output stream per backend, while `BrowserAudioBackend` mixes natively via Web Audio's shared `AudioContext`.
 - **Platform-Independent Naming**: Name backends after the audio stack rather than a single OS when they apply across multiple OSes (e.g., `PulseAudioBackend`, `AlsaAudioBackend`, `OssAudioBackend`).
 - **Dynamic Loading & Graceful Fallback**: Load optional native libraries dynamically (`NativeLibrary.TryLoad` + unmanaged function pointers) and probe server availability before selecting a backend so missing sound daemons never throw:
   - **Linux**: `PulseAudioBackend` (PulseAudio / PipeWire) -> `AlsaAudioBackend` -> `OssAudioBackend` -> `NullAudioBackend`.
@@ -65,4 +65,4 @@ Follow Microsoft's official C# Coding Conventions, `dotnet/runtime` C# coding st
 
 ## Multi-Targeting & NuGet Packaging
 - **Naming**: Assembly name is `System.Windows.Extensions.Native`, NuGet package ID is `EQXMedia.System.Windows.Extensions.Native`, and `<RootNamespace>` is `System.Media`.
-- **Supported Targets**: Keep the library building cleanly across `.NET 8`, `.NET 9`, `.NET 10`, and `.NET 11` (both portable and `-browser` TFMs) and keep `System.Windows.Extensions.Native.nuspec` synchronized with DLL, PDB, and XML documentation files for every target.
+- **Supported Targets & Separate Symbols Nuspec**: Keep the library building cleanly across `.NET 8`, `.NET 9`, `.NET 10`, and `.NET 11` (both portable and `-browser` TFMs). Keep `<Version>` in `System.Windows.Extensions.Native.csproj`, `CHANGELOG.md`, `System.Windows.Extensions.Native.nuspec` (DLL + XML docs + `icon.png`/`README.md`/`LICENSE`, **no** `.pdb` files), and `System.Windows.Extensions.Native.Symbols.nuspec` (`SymbolsPackage`, portable `.pdb` files only for `.snupkg`) synchronized for every release.

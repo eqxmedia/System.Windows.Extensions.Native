@@ -6,20 +6,19 @@ namespace System.Media.Internals;
 internal sealed unsafe class AndroidAudioBackend : IAudioBackend
 {
     private const int AAudioDirectionOutput = 0;
-    private const int AAudioFormatPcmI16 = 1;
     private const int AAudioFormatPcmFloat = 2;
     private const int AAudioSharingModeShared = 1;
-    private const int AAudioPerformanceModeNone = 10;
     private const int AAudioPerformanceModeLowLatency = 12;
     private const int AAudioUsageGame = 14;
-    private const int AAudioContentTypeMusic = 2;
     private const int AAudioContentTypeSonification = 4;
     private const long WriteTimeoutNs = 100_000_000; // 100 ms
 
     private static readonly AAudioApi? s_api = AAudioApi.TryLoad();
-    private static readonly AudioWorkerPool s_workerPool = new();
+    private static ulong s_threadSeq;
 
     private readonly AAudioApi? _api;
+    private readonly AudioMixer _mixer = new();
+    private readonly object _streamLock = new();
 
     public AndroidAudioBackend()
         : this(s_api)
@@ -33,25 +32,26 @@ internal sealed unsafe class AndroidAudioBackend : IAudioBackend
 
     public IAudioPlayback Play(WavAudioData wav, bool loop)
     {
-        if (_api is null || wav.DataLength <= 0)
+        if (_api is null || !AudioMixerVoice.IsSupportedWav(wav))
         {
             return NullAudioPlayback.Instance;
         }
 
-        var playback = new AndroidStreamPlayback(_api, wav, loop);
-        s_workerPool.Enqueue(playback);
-        return playback;
+        var voice = new AudioMixerVoice(wav, loop);
+        EnqueueVoice(voice);
+        return voice;
     }
 
     public void PlaySync(WavAudioData wav)
     {
-        if (_api is null || wav.DataLength <= 0)
+        if (_api is null || !AudioMixerVoice.IsSupportedWav(wav))
         {
             return;
         }
 
-        using var playback = new AndroidStreamPlayback(_api, wav, loop: false);
-        playback.RunBlocking();
+        using var voice = new AudioMixerVoice(wav, loop: false);
+        EnqueueVoice(voice);
+        voice.Wait();
     }
 
     public void PlaySystemSound(SystemSoundKind kind)
@@ -65,325 +65,163 @@ internal sealed unsafe class AndroidAudioBackend : IAudioBackend
         Play(tone, loop: false);
     }
 
-    private static int ResolveAAudioFormat(WavAudioData wav, out bool convertToPcm16)
+    private void EnqueueVoice(AudioMixerVoice voice)
     {
-        if (wav.IsIeeeFloat && wav.BitsPerSample == 32)
+        if (_mixer.Enqueue(voice))
         {
-            convertToPcm16 = false;
-            return AAudioFormatPcmFloat;
-        }
-
-        if (wav.BitsPerSample == 16)
-        {
-            convertToPcm16 = false;
-            return AAudioFormatPcmI16;
-        }
-
-        if (wav.BitsPerSample is 8 or 24 or 32)
-        {
-            convertToPcm16 = true;
-            return AAudioFormatPcmI16;
-        }
-
-        convertToPcm16 = false;
-        return -1;
-    }
-
-    private sealed class AudioWorkerPool
-    {
-        private const int MaxWorkers = 8;
-        private const int IdleTimeoutMs = 30_000;
-
-        private readonly object _sync = new();
-        private readonly Queue<AndroidStreamPlayback> _queue = new();
-        private int _workerCount;
-        private int _idleWorkers;
-        private ulong _workerSeq;
-
-        public void Enqueue(AndroidStreamPlayback playback)
-        {
-            bool spawnWorker = false;
-            ulong workerId = 0;
-
-            lock (_sync)
+            ulong seq = Interlocked.Increment(ref s_threadSeq);
+            var thread = new Thread(RunMixerLoop)
             {
-                _queue.Enqueue(playback);
-                if (_idleWorkers > 0)
-                {
-                    Monitor.Pulse(_sync);
-                }
-                else if (_workerCount < MaxWorkers)
-                {
-                    _workerCount++;
-                    workerId = unchecked(++_workerSeq);
-                    spawnWorker = true;
-                }
-            }
-
-            if (spawnWorker)
-            {
-                var thread = new Thread(WorkerLoop)
-                {
-                    Name = $"EQXMedia.System.Windows.Extensions.Native.AudioWorker#{workerId}",
-                    IsBackground = true,
-                };
-                thread.Start();
-            }
-        }
-
-        private void WorkerLoop()
-        {
-            while (true)
-            {
-                AndroidStreamPlayback item;
-                lock (_sync)
-                {
-                    while (_queue.Count == 0)
-                    {
-                        _idleWorkers++;
-                        bool pulsed = Monitor.Wait(_sync, IdleTimeoutMs);
-                        _idleWorkers--;
-
-                        if (!pulsed && _queue.Count == 0)
-                        {
-                            _workerCount--;
-                            return;
-                        }
-                    }
-
-                    item = _queue.Dequeue();
-                }
-
-                try
-                {
-                    item.RunBlocking();
-                }
-                catch
-                {
-                    // Never allow worker exceptions to terminate the audio pool thread.
-                }
-            }
+                Name = $"EQXMedia.System.Windows.Extensions.Native.AAudio#{seq}",
+                IsBackground = true,
+            };
+            thread.Start();
         }
     }
 
-    private sealed class AndroidStreamPlayback(AAudioApi api, WavAudioData wav, bool loop) : IAudioPlayback
+    private void RunMixerLoop()
     {
-        private readonly object _sync = new();
-        private nint _stream;
-        private volatile bool _stopped;
-        private int _disposed;
-
-        public void RunBlocking()
+        if (_api is null)
         {
-            if (_stopped || wav.DataLength <= 0 || wav.Channels <= 0 || wav.BlockAlign <= 0)
-            {
-                return;
-            }
+            _mixer.FailAllVoices();
+            return;
+        }
 
-            int format = ResolveAAudioFormat(wav, out bool convertToPcm16);
-            if (format < 0)
-            {
-                return;
-            }
-
-            nint stream = OpenStream(format, isMusic: loop);
+        lock (_streamLock)
+        {
+            nint stream = OpenStream(_api);
             if (stream == 0)
             {
+                _mixer.FailAllVoices();
                 return;
             }
 
-            lock (_sync)
-            {
-                if (_stopped)
-                {
-                    api.StreamClose(stream);
-                    return;
-                }
-
-                _stream = stream;
-            }
+            bool anyStoppedByCaller = false;
+            bool wroteAny = false;
+            bool writeFailed = false;
+            var mixBuffer = new float[AudioMixer.ChunkSamples];
 
             try
             {
-                if (api.StreamRequestStart(stream) != 0)
+                if (_api.StreamRequestStart(stream) != 0)
                 {
+                    writeFailed = true;
                     return;
                 }
 
-                int bytesPerFrame = wav.BlockAlign;
-                int totalFrames = wav.DataLength / bytesPerFrame;
-                int chunkFrames = Math.Max(256, wav.SampleRate / 50); // ~20ms chunks for responsive Stop()
-                short[]? pcm16Buffer = convertToPcm16 ? new short[chunkFrames * wav.Channels] : null;
+                int bytesPerFrame = AudioMixer.Channels * sizeof(float);
 
-                fixed (byte* basePtr = wav.RawWavBytes)
+                while (true)
                 {
-                    byte* dataStart = basePtr + wav.DataOffset;
-                    do
+                    bool hasChunk = _mixer.MixNextChunk(mixBuffer, AudioMixer.ChunkFrames, out bool stoppedInChunk);
+                    anyStoppedByCaller |= stoppedInChunk;
+                    if (!hasChunk)
                     {
-                        int frameOffset = 0;
-                        while (!_stopped && frameOffset < totalFrames)
+                        break;
+                    }
+
+                    fixed (float* bufPtr = mixBuffer)
+                    {
+                        if (!WriteFrames(_api, stream, bufPtr, AudioMixer.ChunkFrames, bytesPerFrame))
                         {
-                            int framesToWrite = Math.Min(chunkFrames, totalFrames - frameOffset);
-                            if (convertToPcm16 && pcm16Buffer is not null)
-                            {
-                                ConvertChunkToPcm16(
-                                    dataStart + (frameOffset * bytesPerFrame),
-                                    wav.BitsPerSample,
-                                    framesToWrite * wav.Channels,
-                                    pcm16Buffer);
-
-                                fixed (short* pcmPtr = pcm16Buffer)
-                                {
-                                    if (!WriteFrames(stream, pcmPtr, framesToWrite, wav.Channels * sizeof(short)))
-                                    {
-                                        return;
-                                    }
-                                }
-                            }
-                            else
-                            {
-                                if (!WriteFrames(stream, dataStart + (frameOffset * bytesPerFrame), framesToWrite, bytesPerFrame))
-                                {
-                                    return;
-                                }
-                            }
-
-                            frameOffset += framesToWrite;
+                            writeFailed = true;
+                            break;
                         }
                     }
-                    while (loop && !_stopped);
+
+                    wroteAny = true;
+                    _mixer.FinishChunk();
                 }
 
-                if (!_stopped)
+                if (!writeFailed)
                 {
-                    api.StreamRequestStop(stream);
+                    if (anyStoppedByCaller)
+                    {
+                        _api.StreamRequestPause(stream);
+                        _api.StreamRequestFlush(stream);
+                    }
+                    else if (wroteAny)
+                    {
+                        _api.StreamRequestStop(stream);
+                    }
                 }
             }
             finally
             {
-                lock (_sync)
-                {
-                    _stream = 0;
-                }
+                _api.StreamClose(stream);
+                _mixer.CompleteDeferred();
 
-                api.StreamClose(stream);
-            }
-        }
-
-        public void Stop()
-        {
-            _stopped = true;
-            lock (_sync)
-            {
-                if (_stream != 0)
+                if (writeFailed)
                 {
-                    api.StreamRequestPause(_stream);
-                    api.StreamRequestFlush(_stream);
+                    _mixer.FailAllVoices();
                 }
             }
         }
+    }
 
-        public void Dispose()
+    private static nint OpenStream(AAudioApi api)
+    {
+        nint builder = 0;
+        if (api.CreateStreamBuilder(&builder) != 0 || builder == 0)
         {
-            if (Interlocked.Exchange(ref _disposed, 1) != 0)
-            {
-                return;
-            }
-
-            Stop();
+            return 0;
         }
 
-        private nint OpenStream(int format, bool isMusic)
+        try
         {
-            nint builder = 0;
-            if (api.CreateStreamBuilder(&builder) != 0 || builder == 0)
+            api.BuilderSetDirection(builder, AAudioDirectionOutput);
+            api.BuilderSetSampleRate(builder, AudioMixer.SampleRate);
+            api.BuilderSetChannelCount(builder, AudioMixer.Channels);
+            api.BuilderSetFormat(builder, AAudioFormatPcmFloat);
+            api.BuilderSetSharingMode(builder, AAudioSharingModeShared);
+            api.BuilderSetPerformanceMode(builder, AAudioPerformanceModeLowLatency);
+
+            if (api.BuilderSetUsage != null)
+            {
+                api.BuilderSetUsage(builder, AAudioUsageGame);
+            }
+
+            if (api.BuilderSetContentType != null)
+            {
+                api.BuilderSetContentType(builder, AAudioContentTypeSonification);
+            }
+
+            nint stream = 0;
+            if (api.BuilderOpenStream(builder, &stream) != 0)
             {
                 return 0;
             }
 
-            try
-            {
-                api.BuilderSetDirection(builder, AAudioDirectionOutput);
-                api.BuilderSetSampleRate(builder, wav.SampleRate);
-                api.BuilderSetChannelCount(builder, wav.Channels);
-                api.BuilderSetFormat(builder, format);
-                api.BuilderSetSharingMode(builder, AAudioSharingModeShared);
-                api.BuilderSetPerformanceMode(builder, isMusic ? AAudioPerformanceModeNone : AAudioPerformanceModeLowLatency);
-
-                if (api.BuilderSetUsage != null)
-                {
-                    api.BuilderSetUsage(builder, AAudioUsageGame);
-                }
-
-                if (api.BuilderSetContentType != null)
-                {
-                    api.BuilderSetContentType(builder, isMusic ? AAudioContentTypeMusic : AAudioContentTypeSonification);
-                }
-
-                nint stream = 0;
-                if (api.BuilderOpenStream(builder, &stream) != 0)
-                {
-                    return 0;
-                }
-
-                return stream;
-            }
-            finally
-            {
-                api.BuilderDelete(builder);
-            }
+            return stream;
         }
-
-        private bool WriteFrames(nint stream, void* buffer, int frameCount, int bytesPerFrame)
+        finally
         {
-            int framesWritten = 0;
-            byte* bytePtr = (byte*)buffer;
-
-            while (!_stopped && framesWritten < frameCount)
-            {
-                int result = api.StreamWrite(
-                    stream,
-                    bytePtr + (framesWritten * bytesPerFrame),
-                    frameCount - framesWritten,
-                    WriteTimeoutNs);
-
-                if (result < 0)
-                {
-                    return false;
-                }
-
-                framesWritten += result;
-            }
-
-            return true;
+            api.BuilderDelete(builder);
         }
+    }
 
-        private static void ConvertChunkToPcm16(byte* src, ushort bitsPerSample, int sampleCount, short[] dst)
+    private static bool WriteFrames(AAudioApi api, nint stream, void* buffer, int frameCount, int bytesPerFrame)
+    {
+        int framesWritten = 0;
+        byte* bytePtr = (byte*)buffer;
+
+        while (framesWritten < frameCount)
         {
-            switch (bitsPerSample)
+            int result = api.StreamWrite(
+                stream,
+                bytePtr + (framesWritten * bytesPerFrame),
+                frameCount - framesWritten,
+                WriteTimeoutNs);
+
+            if (result < 0)
             {
-                case 8:
-                    for (int i = 0; i < sampleCount; i++)
-                    {
-                        dst[i] = (short)((src[i] - 128) << 8);
-                    }
-                    break;
-                case 24:
-                    for (int i = 0; i < sampleCount; i++)
-                    {
-                        int offset = i * 3;
-                        dst[i] = (short)(src[offset + 1] | (src[offset + 2] << 8));
-                    }
-                    break;
-                case 32:
-                    int* intSrc = (int*)src;
-                    for (int i = 0; i < sampleCount; i++)
-                    {
-                        dst[i] = (short)(intSrc[i] >> 16);
-                    }
-                    break;
+                return false;
             }
+
+            framesWritten += result;
         }
+
+        return true;
     }
 
     internal sealed class AAudioApi

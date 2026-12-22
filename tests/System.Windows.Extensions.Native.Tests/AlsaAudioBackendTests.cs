@@ -74,12 +74,12 @@ public sealed unsafe class AlsaAudioBackendTests
     }
 
     [Theory]
-    [InlineData(1, 8, 1)]
-    [InlineData(1, 16, 2)]
-    [InlineData(1, 24, 32)]
-    [InlineData(1, 32, 10)]
-    [InlineData(3, 32, 14)]
-    public void PlaySync_AllSupportedWavFormats_WritesAndDrains(ushort audioFormat, ushort bitsPerSample, int expectedAlsaFormat)
+    [InlineData(1, 8)]
+    [InlineData(1, 16)]
+    [InlineData(1, 24)]
+    [InlineData(1, 32)]
+    [InlineData(3, 32)]
+    public void PlaySync_AllSupportedWavFormats_WritesAndDrains(ushort audioFormat, ushort bitsPerSample)
     {
         ResetState();
         var backend = new AlsaAudioBackend(CreateMockApi());
@@ -89,7 +89,7 @@ public sealed unsafe class AlsaAudioBackendTests
         backend.PlaySync(wav);
 
         Assert.Equal(1, s_openCount);
-        Assert.Equal(expectedAlsaFormat, s_lastFormat);
+        Assert.Equal(2, s_lastFormat); // Mixer outputs S16_LE
         Assert.True(s_writeCount > 0);
         Assert.Equal(1, s_drainCount);
         Assert.Equal(1, s_closeCount);
@@ -168,6 +168,30 @@ public sealed unsafe class AlsaAudioBackendTests
         backend.PlaySystemSound(SystemSoundKind.Asterisk);
         SpinWait.SpinUntil(() => Volatile.Read(ref s_closeCount) >= 1, TimeSpan.FromSeconds(2));
         Assert.True(Volatile.Read(ref s_openCount) >= 1);
+    }
+
+    [Fact]
+    public void ConcurrentPlayCalls_ShareSingleAlsaStream()
+    {
+        ResetState();
+        var backend = new AlsaAudioBackend(CreateMockApi());
+        WavAudioData loopWav = CreateTestWav(1, 2, 44100, 16, frames: 2048);
+        WavAudioData sfxWav = CreateTestWav(1, 1, 22050, 16, frames: 600);
+
+        using IAudioPlayback music = backend.Play(loopWav, loop: true);
+        SpinWait.SpinUntil(() => Volatile.Read(ref s_writeCount) >= 1, TimeSpan.FromSeconds(2));
+
+        using IAudioPlayback sfx1 = backend.Play(sfxWav, loop: false);
+        using IAudioPlayback sfx2 = backend.Play(sfxWav, loop: false);
+        backend.PlaySystemSound(SystemSoundKind.Beep);
+        backend.PlaySync(sfxWav);
+
+        Assert.Equal(1, Volatile.Read(ref s_openCount));
+
+        music.Stop();
+        SpinWait.SpinUntil(() => Volatile.Read(ref s_closeCount) >= 1, TimeSpan.FromSeconds(2));
+        Assert.Equal(1, Volatile.Read(ref s_openCount));
+        Assert.Equal(1, Volatile.Read(ref s_closeCount));
     }
 
     internal static WavAudioData CreateTestWav(ushort audioFormat, ushort channels, int sampleRate, ushort bitsPerSample, int frames)

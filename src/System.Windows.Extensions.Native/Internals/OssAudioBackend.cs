@@ -6,11 +6,7 @@ namespace System.Media.Internals;
 internal sealed unsafe class OssAudioBackend : IAudioBackend
 {
     private const int OWrOnly = 1;
-
-    private const int AfmtU8 = 0x00000008;
     private const int AfmtS16Le = 0x00000010;
-    private const int AfmtS32Le = 0x00001000;
-    private const int AfmtS24Le = 0x00008000;
 
     // _IOWR('P', nr, int) is 0xC0045000 | nr on both FreeBSD and Linux.
     private const nuint SndCtlDspSpeed = 0xC0045002;
@@ -22,9 +18,12 @@ internal sealed unsafe class OssAudioBackend : IAudioBackend
     private static readonly nuint s_sndCtlDspSync = OperatingSystem.IsFreeBSD() ? (nuint)0x20005001 : (nuint)0x00005001;
 
     private static readonly OssApi? s_api = OssApi.TryLoad();
+    private static ulong s_threadSeq;
 
     private readonly OssApi? _api;
     private readonly Func<bool> _deviceExists;
+    private readonly AudioMixer _mixer = new();
+    private readonly object _streamLock = new();
 
     public OssAudioBackend()
         : this(s_api, static () => File.Exists("/dev/dsp"))
@@ -41,25 +40,26 @@ internal sealed unsafe class OssAudioBackend : IAudioBackend
 
     public IAudioPlayback Play(WavAudioData wav, bool loop)
     {
-        if (_api is null)
+        if (_api is null || !AudioMixerVoice.IsSupportedWav(wav))
         {
             return NullAudioPlayback.Instance;
         }
 
-        var playback = new OssPlayback(_api, wav, loop);
-        playback.StartAsync();
-        return playback;
+        var voice = new AudioMixerVoice(wav, loop);
+        EnqueueVoice(voice);
+        return voice;
     }
 
     public void PlaySync(WavAudioData wav)
     {
-        if (_api is null)
+        if (_api is null || !AudioMixerVoice.IsSupportedWav(wav))
         {
             return;
         }
 
-        using var playback = new OssPlayback(_api, wav, loop: false);
-        playback.RunBlocking();
+        using var voice = new AudioMixerVoice(wav, loop: false);
+        EnqueueVoice(voice);
+        voice.Wait();
     }
 
     public void PlaySystemSound(SystemSoundKind kind)
@@ -73,61 +73,35 @@ internal sealed unsafe class OssAudioBackend : IAudioBackend
         Play(tone, loop: false);
     }
 
-    private static int ResolveOssFormat(WavAudioData wav, out bool convertFloatToS16)
+    private void EnqueueVoice(AudioMixerVoice voice)
     {
-        if (wav.IsIeeeFloat && wav.BitsPerSample == 32)
-        {
-            convertFloatToS16 = true;
-            return AfmtS16Le;
-        }
-
-        convertFloatToS16 = false;
-        return wav.BitsPerSample switch
-        {
-            8 => AfmtU8,
-            16 => AfmtS16Le,
-            24 => AfmtS24Le,
-            32 => AfmtS32Le,
-            _ => -1,
-        };
-    }
-
-    private sealed class OssPlayback(OssApi api, WavAudioData wav, bool loop) : IAudioPlayback
-    {
-        private static ulong s_threadSeq;
-
-        private volatile bool _stopped;
-        private int _disposed;
-
-        public void StartAsync()
+        if (_mixer.Enqueue(voice))
         {
             ulong seq = Interlocked.Increment(ref s_threadSeq);
-            var thread = new Thread(RunBlocking)
+            var thread = new Thread(RunMixerLoop)
             {
                 Name = $"EQXMedia.System.Windows.Extensions.Native.OSS#{seq}",
                 IsBackground = true,
             };
             thread.Start();
         }
+    }
 
-        public void RunBlocking()
+    private void RunMixerLoop()
+    {
+        if (_api is null)
         {
-            if (_stopped || wav.DataLength <= 0 || wav.Channels <= 0)
-            {
-                return;
-            }
+            _mixer.FailAllVoices();
+            return;
+        }
 
-            int format = ResolveOssFormat(wav, out bool convertFloatToS16);
-            if (format < 0)
-            {
-                return;
-            }
-
+        lock (_streamLock)
+        {
             int fd;
             nint devPathPtr = Marshal.StringToHGlobalAnsi("/dev/dsp");
             try
             {
-                fd = api.Open(devPathPtr, OWrOnly);
+                fd = _api.Open(devPathPtr, OWrOnly);
             }
             finally
             {
@@ -136,134 +110,106 @@ internal sealed unsafe class OssAudioBackend : IAudioBackend
 
             if (fd < 0)
             {
+                _mixer.FailAllVoices();
                 return;
             }
 
-            if (_stopped)
-            {
-                api.Close(fd);
-                return;
-            }
+            bool anyStoppedByCaller = false;
+            bool wroteAny = false;
+            bool writeFailed = false;
+            var mixBuffer = new float[AudioMixer.ChunkSamples];
+            var pcmBuffer = new short[AudioMixer.ChunkSamples];
 
             try
             {
                 // OSS requires setting format, channels, and sample rate in this exact order.
-                int requestedFmt = format;
-                if (api.IoctlInt(fd, SndCtlDspSetFmt, &requestedFmt) < 0 || requestedFmt != format)
+                int requestedFmt = AfmtS16Le;
+                if (_api.IoctlInt(fd, SndCtlDspSetFmt, &requestedFmt) < 0 || requestedFmt != AfmtS16Le)
                 {
+                    writeFailed = true;
                     return;
                 }
 
-                int channels = wav.Channels;
-                if (api.IoctlInt(fd, SndCtlDspChannels, &channels) < 0 || channels != wav.Channels)
+                int channels = AudioMixer.Channels;
+                if (_api.IoctlInt(fd, SndCtlDspChannels, &channels) < 0 || channels != AudioMixer.Channels)
                 {
+                    writeFailed = true;
                     return;
                 }
 
-                int sampleRate = wav.SampleRate;
-                if (api.IoctlInt(fd, SndCtlDspSpeed, &sampleRate) < 0 || sampleRate <= 0)
+                int sampleRate = AudioMixer.SampleRate;
+                if (_api.IoctlInt(fd, SndCtlDspSpeed, &sampleRate) < 0 || sampleRate <= 0)
                 {
+                    writeFailed = true;
                     return;
                 }
 
-                int bytesPerFrame = wav.BlockAlign;
-                int chunkFrames = Math.Max(256, wav.SampleRate / 50); // ~20ms chunks for responsive Stop()
-                int chunkBytes = chunkFrames * bytesPerFrame;
+                int chunkBytes = pcmBuffer.Length * sizeof(short);
 
-                byte[]? pcm16Buffer = convertFloatToS16
-                    ? new byte[chunkFrames * wav.Channels * sizeof(short)]
-                    : null;
-
-                fixed (byte* basePtr = wav.RawWavBytes)
+                while (true)
                 {
-                    byte* dataStart = basePtr + wav.DataOffset;
-                    int totalBytes = wav.DataLength;
-
-                    do
+                    bool hasChunk = _mixer.MixNextChunk(mixBuffer, AudioMixer.ChunkFrames, out bool stoppedInChunk);
+                    anyStoppedByCaller |= stoppedInChunk;
+                    if (!hasChunk)
                     {
-                        int byteOffset = 0;
-                        while (!_stopped && byteOffset < totalBytes)
+                        break;
+                    }
+
+                    AudioMixer.ConvertFloatToInt16(mixBuffer, pcmBuffer);
+
+                    fixed (short* pcmPtr = pcmBuffer)
+                    {
+                        if (!WriteAll(_api, fd, (byte*)pcmPtr, chunkBytes))
                         {
-                            int bytesToProcess = Math.Min(chunkBytes, totalBytes - byteOffset);
-                            if (convertFloatToS16 && pcm16Buffer is not null)
-                            {
-                                int sampleCount = bytesToProcess / sizeof(float);
-                                float* floatSrc = (float*)(dataStart + byteOffset);
-                                fixed (byte* pcmDstBytes = pcm16Buffer)
-                                {
-                                    short* pcmDst = (short*)pcmDstBytes;
-                                    for (int i = 0; i < sampleCount; i++)
-                                    {
-                                        float clamped = Math.Clamp(floatSrc[i], -1f, 1f);
-                                        pcmDst[i] = (short)MathF.Round(clamped * short.MaxValue);
-                                    }
-
-                                    if (!WriteAll(fd, pcmDstBytes, sampleCount * sizeof(short)))
-                                    {
-                                        return;
-                                    }
-                                }
-                            }
-                            else
-                            {
-                                if (!WriteAll(fd, dataStart + byteOffset, bytesToProcess))
-                                {
-                                    return;
-                                }
-                            }
-
-                            byteOffset += bytesToProcess;
+                            writeFailed = true;
+                            break;
                         }
                     }
-                    while (loop && !_stopped);
+
+                    wroteAny = true;
+                    _mixer.FinishChunk();
                 }
 
-                if (_stopped)
+                if (!writeFailed)
                 {
-                    api.IoctlVoid(fd, s_sndCtlDspReset);
-                }
-                else
-                {
-                    api.IoctlVoid(fd, s_sndCtlDspSync);
+                    if (anyStoppedByCaller)
+                    {
+                        _api.IoctlVoid(fd, s_sndCtlDspReset);
+                    }
+                    else if (wroteAny)
+                    {
+                        _api.IoctlVoid(fd, s_sndCtlDspSync);
+                    }
                 }
             }
             finally
             {
-                api.Close(fd);
-            }
-        }
+                _api.Close(fd);
+                _mixer.CompleteDeferred();
 
-        private bool WriteAll(int fd, byte* buffer, int length)
-        {
-            int writtenTotal = 0;
-            while (!_stopped && writtenTotal < length)
-            {
-                nint written = api.Write(fd, buffer + writtenTotal, (nuint)(length - writtenTotal));
-                if (written <= 0)
+                if (writeFailed)
                 {
-                    return false;
+                    _mixer.FailAllVoices();
                 }
-
-                writtenTotal += (int)written;
             }
-
-            return true;
         }
+    }
 
-        public void Stop()
+    private static bool WriteAll(OssApi api, int fd, byte* buffer, int length)
+    {
+        int writtenTotal = 0;
+        while (writtenTotal < length)
         {
-            _stopped = true;
-        }
-
-        public void Dispose()
-        {
-            if (Interlocked.Exchange(ref _disposed, 1) != 0)
+            nint written = api.Write(fd, buffer + writtenTotal, (nuint)(length - writtenTotal));
+            if (written <= 0)
             {
-                return;
+                return false;
             }
 
-            Stop();
+            writtenTotal += (int)written;
         }
+
+        return true;
     }
 
     internal sealed class OssApi

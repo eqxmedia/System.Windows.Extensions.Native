@@ -11,6 +11,7 @@
     <RootNamespace>System.Media</RootNamespace>
     <AssemblyName>System.Windows.Extensions.Native</AssemblyName>
     <PackageId>EQXMedia.System.Windows.Extensions.Native</PackageId>
+    <Version>1.1.0</Version>
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(TargetFramework)' == '$(DotNetBrowserTargetFramework)'">
