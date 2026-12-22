@@ -1,0 +1,28 @@
+<Project>
+  <!-- Chain to a parent workspace Directory.Build.props when hosted inside a monorepo -->
+  <PropertyGroup>
+    <_ParentDirectoryBuildProps>$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))</_ParentDirectoryBuildProps>
+  </PropertyGroup>
+  <Import Project="$(_ParentDirectoryBuildProps)" Condition="'$(_ParentDirectoryBuildProps)' != '' and Exists('$(_ParentDirectoryBuildProps)')" />
+
+  <!-- Standalone defaults when System.Windows.Extensions.Native lives in its own Git repository -->
+  <PropertyGroup>
+    <_DetectedSdkMajor Condition="'$(_DetectedSdkMajor)' == '' and '$(MSBuildSDKsPath)' != ''">$([System.Text.RegularExpressions.Regex]::Match('$(MSBuildSDKsPath)', '(?i)sdk[\\/](\d+)\.').Groups[1].Value)</_DetectedSdkMajor>
+    <DotNetTargetFramework Condition="'$(DotNetTargetFramework)' == '' and '$(_DetectedSdkMajor)' == '8'">net8.0</DotNetTargetFramework>
+    <DotNetTargetFramework Condition="'$(DotNetTargetFramework)' == '' and '$(_DetectedSdkMajor)' == '9'">net9.0</DotNetTargetFramework>
+    <DotNetTargetFramework Condition="'$(DotNetTargetFramework)' == '' and '$(_DetectedSdkMajor)' == '10'">net10.0</DotNetTargetFramework>
+    <DotNetTargetFramework Condition="'$(DotNetTargetFramework)' == '' and '$(_DetectedSdkMajor)' == '11'">net11.0</DotNetTargetFramework>
+    <DotNetTargetFramework Condition="'$(DotNetTargetFramework)' == '' and '$(_DetectedSdkMajor)' == '' and $([MSBuild]::VersionLessThan('$(MSBuildVersion)', '18.0'))">net9.0</DotNetTargetFramework>
+    <DotNetTargetFramework Condition="'$(DotNetTargetFramework)' == ''">net10.0</DotNetTargetFramework>
+
+    <DotNetWindowsTargetFramework Condition="'$(DotNetWindowsTargetFramework)' == ''">$(DotNetTargetFramework)-windows</DotNetWindowsTargetFramework>
+    <DotNetBrowserTargetFramework Condition="'$(DotNetBrowserTargetFramework)' == ''">$(DotNetTargetFramework)-browser</DotNetBrowserTargetFramework>
+    <DotNetAndroidTargetFramework Condition="'$(DotNetAndroidTargetFramework)' == ''">$(DotNetTargetFramework)-android</DotNetAndroidTargetFramework>
+  </PropertyGroup>
+
+  <!-- Place bin\ and obj\ at the repository root instead of inside src\ -->
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'System.Windows.Extensions.Native'">
+    <BaseOutputPath>$(MSBuildThisFileDirectory)bin\</BaseOutputPath>
+    <BaseIntermediateOutputPath>$(MSBuildThisFileDirectory)obj\</BaseIntermediateOutputPath>
+  </PropertyGroup>
+</Project>

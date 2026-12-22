@@ -1,0 +1,6 @@
+<Solution>
+  <Project Path="src/System.Windows.Extensions.Native/System.Windows.Extensions.Native.csproj" />
+  <Folder Name="/tests/">
+    <Project Path="tests/System.Windows.Extensions.Native.Tests/System.Windows.Extensions.Native.Tests.csproj" />
+  </Folder>
+</Solution>

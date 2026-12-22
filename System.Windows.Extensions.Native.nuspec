@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://schemas.microsoft.com/packaging/2013/05/nuspec.xsd">
+  <metadata>
+    <id>EQXMedia.System.Windows.Extensions.Native</id>
+    <version>1.0.0</version>
+    <title>System.Windows.Extensions.Native</title>
+    <authors>Jarno Kamminga</authors>
+    <owners>EQX Media B.V.</owners>
+    <requireLicenseAcceptance>false</requireLicenseAcceptance>
+    <license type="expression">MIT</license>
+    <projectUrl>https://www.eqxmedia.com/</projectUrl>
+    <icon>icon.png</icon>
+    <readme>README.md</readme>
+    <description>A cross-platform, binary-compatible, NativeAOT- and trimming-compatible drop-in replacement for System.Windows.Extensions (System.Media) with zero third-party dependencies and zero reflection. Run existing SoundPlayer, SystemSound, and SystemSounds code unmodified across Windows (WinMM), Linux (PulseAudio/PipeWire, ALSA, and OSS with automatic detection), FreeBSD (PulseAudio/PipeWire with automatic OSS fallback), macOS and iOS (AudioQueue), Android (NDK AAudio), and WebAssembly / Browser (Web Audio API).</description>
+    <releaseNotes>Initial multi-platform, NativeAOT-compatible release for .NET 8, .NET 9, .NET 10, and .NET 11 (including WebAssembly / Browser) with native OS audio backends for SoundPlayer, SystemSound, and SystemSounds, including automatic PulseAudio/PipeWire, ALSA, and OSS detection on Linux and FreeBSD.</releaseNotes>
+    <copyright>Copyright © 2026 EQX Media B.V.</copyright>
+    <tags>System.Windows.Extensions System.Media SoundPlayer SystemSounds SystemSound Audio WAV AOT NativeAOT Trimming PulseAudio PipeWire ALSA OSS FreeBSD AAudio Cross-Platform Linux macOS Windows Android iOS WebAssembly WASM</tags>
+    <repository type="git" url="https://github.com/eqxmedia/System.Windows.Extensions.Native.git" />
+
+    <dependencies>
+      <group targetFramework="net8.0" />
+      <group targetFramework="net8.0-browser1.0" />
+      <group targetFramework="net9.0" />
+      <group targetFramework="net9.0-browser1.0" />
+      <group targetFramework="net10.0" />
+      <group targetFramework="net10.0-browser1.0" />
+      <group targetFramework="net11.0" />
+      <group targetFramework="net11.0-browser1.0" />
+    </dependencies>
+  </metadata>
+
+  <files>
+    <!-- Embedded package icon, README & license -->
+    <file src="icon.png" target="icon.png" />
+    <file src="README.md" target="README.md" />
+    <file src="LICENSE" target="LICENSE" />
+
+    <!-- .NET 8.0 (Windows, Linux, FreeBSD, macOS, Android, iOS, Mac Catalyst, tvOS) -->
+    <file src="bin\Release\net8.0\System.Windows.Extensions.Native.dll" target="lib\net8.0\System.Windows.Extensions.Native.dll" />
+    <file src="bin\Release\net8.0\System.Windows.Extensions.Native.pdb" target="lib\net8.0\System.Windows.Extensions.Native.pdb" />
+    <file src="bin\Release\net8.0\System.Windows.Extensions.Native.xml" target="lib\net8.0\System.Windows.Extensions.Native.xml" />
+
+    <!-- .NET 8.0 Browser / WebAssembly -->
+    <file src="bin\Release\net8.0-browser\System.Windows.Extensions.Native.dll" target="lib\net8.0-browser1.0\System.Windows.Extensions.Native.dll" />
+    <file src="bin\Release\net8.0-browser\System.Windows.Extensions.Native.pdb" target="lib\net8.0-browser1.0\System.Windows.Extensions.Native.pdb" />
+    <file src="bin\Release\net8.0-browser\System.Windows.Extensions.Native.xml" target="lib\net8.0-browser1.0\System.Windows.Extensions.Native.xml" />
+
+    <!-- .NET 9.0 (Windows, Linux, FreeBSD, macOS, Android, iOS, Mac Catalyst, tvOS) -->
+    <file src="bin\Release\net9.0\System.Windows.Extensions.Native.dll" target="lib\net9.0\System.Windows.Extensions.Native.dll" />
+    <file src="bin\Release\net9.0\System.Windows.Extensions.Native.pdb" target="lib\net9.0\System.Windows.Extensions.Native.pdb" />
+    <file src="bin\Release\net9.0\System.Windows.Extensions.Native.xml" target="lib\net9.0\System.Windows.Extensions.Native.xml" />
+
+    <!-- .NET 9.0 Browser / WebAssembly -->
+    <file src="bin\Release\net9.0-browser\System.Windows.Extensions.Native.dll" target="lib\net9.0-browser1.0\System.Windows.Extensions.Native.dll" />
+    <file src="bin\Release\net9.0-browser\System.Windows.Extensions.Native.pdb" target="lib\net9.0-browser1.0\System.Windows.Extensions.Native.pdb" />
+    <file src="bin\Release\net9.0-browser\System.Windows.Extensions.Native.xml" target="lib\net9.0-browser1.0\System.Windows.Extensions.Native.xml" />
+
+    <!-- .NET 10.0 (Windows, Linux, FreeBSD, macOS, Android, iOS, Mac Catalyst, tvOS) -->
+    <file src="bin\Release\net10.0\System.Windows.Extensions.Native.dll" target="lib\net10.0\System.Windows.Extensions.Native.dll" />
+    <file src="bin\Release\net10.0\System.Windows.Extensions.Native.pdb" target="lib\net10.0\System.Windows.Extensions.Native.pdb" />
+    <file src="bin\Release\net10.0\System.Windows.Extensions.Native.xml" target="lib\net10.0\System.Windows.Extensions.Native.xml" />
+
+    <!-- .NET 10.0 Browser / WebAssembly -->
+    <file src="bin\Release\net10.0-browser\System.Windows.Extensions.Native.dll" target="lib\net10.0-browser1.0\System.Windows.Extensions.Native.dll" />
+    <file src="bin\Release\net10.0-browser\System.Windows.Extensions.Native.pdb" target="lib\net10.0-browser1.0\System.Windows.Extensions.Native.pdb" />
+    <file src="bin\Release\net10.0-browser\System.Windows.Extensions.Native.xml" target="lib\net10.0-browser1.0\System.Windows.Extensions.Native.xml" />
+
+    <!-- .NET 11.0 (Windows, Linux, FreeBSD, macOS, Android, iOS, Mac Catalyst, tvOS) -->
+    <file src="bin\Release\net11.0\System.Windows.Extensions.Native.dll" target="lib\net11.0\System.Windows.Extensions.Native.dll" />
+    <file src="bin\Release\net11.0\System.Windows.Extensions.Native.pdb" target="lib\net11.0\System.Windows.Extensions.Native.pdb" />
+    <file src="bin\Release\net11.0\System.Windows.Extensions.Native.xml" target="lib\net11.0\System.Windows.Extensions.Native.xml" />
+
+    <!-- .NET 11.0 Browser / WebAssembly -->
+    <file src="bin\Release\net11.0-browser\System.Windows.Extensions.Native.dll" target="lib\net11.0-browser1.0\System.Windows.Extensions.Native.dll" />
+    <file src="bin\Release\net11.0-browser\System.Windows.Extensions.Native.pdb" target="lib\net11.0-browser1.0\System.Windows.Extensions.Native.pdb" />
+    <file src="bin\Release\net11.0-browser\System.Windows.Extensions.Native.xml" target="lib\net11.0-browser1.0\System.Windows.Extensions.Native.xml" />
+  </files>
+</package>

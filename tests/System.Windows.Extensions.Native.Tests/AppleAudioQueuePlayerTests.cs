@@ -1,0 +1,231 @@
+using System.Media.Internals;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using Xunit;
+
+namespace System.Windows.Extensions.Native.Tests;
+
+[Collection(AudioBackendTestCollection.Name)]
+public sealed unsafe class AppleAudioQueuePlayerTests
+{
+    private static int s_newOutputFail;
+    private static int s_allocFail;
+    private static int s_enqueueFail;
+    private static int s_startFail;
+    private static int s_enqueueCount;
+    private static int s_freeCount;
+    private static int s_stopCount;
+    private static int s_disposeCount;
+    private static uint s_lastFormatFlags;
+    private static AppleAudioQueuePlayer.AudioQueueBuffer* s_lastAllocatedBuffer;
+
+    private static void ResetState()
+    {
+        s_newOutputFail = 0;
+        s_allocFail = 0;
+        s_enqueueFail = 0;
+        s_startFail = 0;
+        s_enqueueCount = 0;
+        s_freeCount = 0;
+        s_stopCount = 0;
+        s_disposeCount = 0;
+        s_lastFormatFlags = 0;
+        s_lastAllocatedBuffer = null;
+    }
+
+    private static AppleAudioQueuePlayer.AudioQueueApi CreateMockApi()
+    {
+        return new AppleAudioQueuePlayer.AudioQueueApi
+        {
+            NewOutput = &MockNewOutput,
+            AllocateBuffer = &MockAllocateBuffer,
+            EnqueueBuffer = &MockEnqueueBuffer,
+            FreeBuffer = &MockFreeBuffer,
+            Start = &MockStart,
+            Stop = &MockStop,
+            Dispose = &MockDispose,
+            PlaySystemSound = null,
+        };
+    }
+
+    [Fact]
+    public void NullApi_AndEmptyData_FailGracefully()
+    {
+        WavAudioData wav = AlsaAudioBackendTests.CreateTestWav(1, 1, 44100, 16, frames: 64);
+        using var nullApiPlayer = new AppleAudioQueuePlayer(wav, loop: false, api: null);
+        Assert.False(nullApiPlayer.Start());
+        nullApiPlayer.WaitForCompletion();
+
+        WavAudioData empty = AlsaAudioBackendTests.CreateTestWav(1, 1, 44100, 16, frames: 0);
+        using var emptyPlayer = new AppleAudioQueuePlayer(empty, loop: false, api: CreateMockApi());
+        Assert.False(emptyPlayer.Start());
+    }
+
+    [Theory]
+    [InlineData(1, 8, 8u)]   // Packed only
+    [InlineData(1, 16, 12u)] // Packed | SignedInteger
+    [InlineData(3, 32, 9u)]  // Packed | Float
+    public void StartAndBufferCallbacks_CompleteNormallyAndLoop(ushort audioFormat, ushort bitsPerSample, uint expectedFlags)
+    {
+        ResetState();
+        WavAudioData wav = AlsaAudioBackendTests.CreateTestWav(audioFormat, 2, 44100, bitsPerSample, frames: 200);
+        using var player = new AppleAudioQueuePlayer(wav, loop: false, api: CreateMockApi());
+
+        Assert.True(player.Start());
+        Assert.Equal(expectedFlags, s_lastFormatFlags);
+        Assert.Equal(1, s_enqueueCount);
+
+        // Simulate CoreAudio returning the buffer -> drains and signals completion
+        player.InvokeBufferCompleteForTesting((nint)0x5678, s_lastAllocatedBuffer);
+        player.WaitForCompletion();
+
+        player.Stop();
+        player.Dispose();
+        player.Dispose(); // idempotent
+        Assert.Equal(1, s_stopCount);
+        Assert.Equal(1, s_disposeCount);
+    }
+
+    [Fact]
+    public void LoopingMode_RefillsBufferOnCallbackUntilStopped()
+    {
+        ResetState();
+        WavAudioData wav = AlsaAudioBackendTests.CreateTestWav(1, 1, 44100, 16, frames: 200);
+        using var player = new AppleAudioQueuePlayer(wav, loop: true, api: CreateMockApi());
+
+        Assert.True(player.Start());
+        int before = s_enqueueCount;
+        player.InvokeBufferCompleteForTesting((nint)0x5678, s_lastAllocatedBuffer);
+        Assert.Equal(before + 1, s_enqueueCount);
+
+        player.Stop();
+        player.InvokeBufferCompleteForTesting((nint)0x5678, s_lastAllocatedBuffer);
+        player.WaitForCompletion();
+    }
+
+    [Fact]
+    public void Start_ErrorPaths_CleanUpResources()
+    {
+        WavAudioData wav = AlsaAudioBackendTests.CreateTestWav(1, 1, 44100, 16, frames: 200);
+
+        // NewOutput failure
+        ResetState();
+        s_newOutputFail = 1;
+        using (var p = new AppleAudioQueuePlayer(wav, loop: false, api: CreateMockApi()))
+        {
+            Assert.False(p.Start());
+        }
+
+        // AllocateBuffer failure
+        ResetState();
+        s_allocFail = 1;
+        using (var p = new AppleAudioQueuePlayer(wav, loop: false, api: CreateMockApi()))
+        {
+            Assert.False(p.Start());
+            Assert.Equal(1, s_disposeCount);
+        }
+
+        // EnqueueBuffer failure
+        ResetState();
+        s_enqueueFail = 1;
+        using (var p = new AppleAudioQueuePlayer(wav, loop: false, api: CreateMockApi()))
+        {
+            Assert.False(p.Start());
+            Assert.True(s_freeCount >= 1);
+            Assert.Equal(1, s_disposeCount);
+        }
+
+        // Start failure
+        ResetState();
+        s_startFail = 1;
+        using (var p = new AppleAudioQueuePlayer(wav, loop: false, api: CreateMockApi()))
+        {
+            Assert.False(p.Start());
+            Assert.Equal(1, s_disposeCount);
+        }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int MockNewOutput(
+        AppleAudioQueuePlayer.AudioStreamBasicDescription* format,
+        nint callback,
+        nint userData,
+        nint runLoop,
+        nint runLoopMode,
+        uint flags,
+        nint* queue)
+    {
+        s_lastFormatFlags = format->FormatFlags;
+        if (s_newOutputFail != 0)
+        {
+            *queue = 0;
+            return -1;
+        }
+
+        *queue = (nint)0x5678;
+        return 0;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int MockAllocateBuffer(nint queue, uint capacity, AppleAudioQueuePlayer.AudioQueueBuffer** buffer)
+    {
+        if (s_allocFail != 0)
+        {
+            *buffer = null;
+            return -1;
+        }
+
+        AppleAudioQueuePlayer.AudioQueueBuffer* buf = (AppleAudioQueuePlayer.AudioQueueBuffer*)NativeMemory.AllocZeroed((nuint)sizeof(AppleAudioQueuePlayer.AudioQueueBuffer));
+        buf->AudioDataBytesCapacity = capacity;
+        buf->AudioData = (nint)NativeMemory.AllocZeroed(capacity);
+        *buffer = buf;
+        s_lastAllocatedBuffer = buf;
+        return 0;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int MockEnqueueBuffer(nint queue, AppleAudioQueuePlayer.AudioQueueBuffer* buffer, uint numDescs, nint descs)
+    {
+        if (s_enqueueFail != 0)
+        {
+            return -1;
+        }
+
+        Interlocked.Increment(ref s_enqueueCount);
+        return 0;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int MockFreeBuffer(nint queue, AppleAudioQueuePlayer.AudioQueueBuffer* buffer)
+    {
+        Interlocked.Increment(ref s_freeCount);
+        if (buffer != null)
+        {
+            if (buffer->AudioData != 0)
+            {
+                NativeMemory.Free((void*)buffer->AudioData);
+            }
+
+            NativeMemory.Free(buffer);
+        }
+
+        return 0;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int MockStart(nint queue, nint startTime) => s_startFail != 0 ? -1 : 0;
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int MockStop(nint queue, byte immediate)
+    {
+        Interlocked.Increment(ref s_stopCount);
+        return 0;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int MockDispose(nint queue, byte immediate)
+    {
+        Interlocked.Increment(ref s_disposeCount);
+        return 0;
+    }
+}

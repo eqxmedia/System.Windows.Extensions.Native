@@ -1,0 +1,34 @@
+## Build & intermediate outputs
+[Bb]in/
+[Oo]bj/
+[Ll]og/
+[Ll]ogs/
+[Tt]est[Rr]esults/
+artifacts/
+nupkg/
+
+## User-specific & IDE files
+*.rsuser
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+.vs/
+.idea/
+*.sln.iml
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
+
+## NuGet packages & caches
+*.nupkg
+*.snupkg
+project.lock.json
+project.fragment.lock.json
+
+## OS metadata
+.DS_Store
+Thumbs.db
+Desktop.ini
