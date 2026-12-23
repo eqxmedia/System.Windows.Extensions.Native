@@ -1,0 +1,107 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Package version override (defaults to version in .nuspec)'
+        required: false
+        type: string
+      publish_to_nuget:
+        description: 'Publish package to NuGet.org'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+  id-token: write
+
+jobs:
+  pack-and-publish:
+    name: Pack & Publish NuGet Package
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET SDKs (8, 9, 10, 11)
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            9.0.x
+            10.0.x
+            11.0.x
+
+      - name: Setup NuGet CLI
+        uses: nuget/setup-nuget@v2
+
+      - name: Resolve package version
+        id: version
+        shell: pwsh
+        run: |
+          if ("${{ inputs.version }}" -ne "") {
+            $ver = "${{ inputs.version }}"
+          } elseif ("${{ github.ref_type }}" -eq "tag" -and "${{ github.ref_name }}" -like "v*") {
+            $ver = "${{ github.ref_name }}".TrimStart('v')
+          } else {
+            [xml]$nuspec = Get-Content -Path "System.Windows.Extensions.Native.nuspec"
+            $ver = $nuspec.package.metadata.version
+          }
+          Write-Host "Resolved package version: $ver"
+          "value=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Build library for all target frameworks (.NET 8, 9, 10, 11 + Browser)
+        shell: pwsh
+        run: |
+          $project = "src/System.Windows.Extensions.Native/System.Windows.Extensions.Native.csproj"
+          foreach ($tfm in @("net8.0", "net9.0", "net10.0", "net11.0")) {
+            Write-Host "Building $tfm and $tfm-browser..."
+            dotnet build $project -c Release -p:DotNetTargetFramework=$tfm -p:Version=${{ steps.version.outputs.value }} -warnaserror
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      - name: Run unit tests
+        run: >
+          dotnet test tests/System.Windows.Extensions.Native.Tests/System.Windows.Extensions.Native.Tests.csproj
+          -c Release
+          -p:DotNetTargetFramework=net10.0
+
+      - name: Pack NuGet package
+        run: |
+          New-Item -ItemType Directory -Force -Path nupkg | Out-Null
+          nuget pack System.Windows.Extensions.Native.nuspec -Version ${{ steps.version.outputs.value }} -OutputDirectory nupkg
+
+      - name: Upload NuGet package artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: EQXMedia.System.Windows.Extensions.Native.${{ steps.version.outputs.value }}
+          path: nupkg/*.nupkg
+          if-no-files-found: error
+
+      - name: NuGet Login (OIDC Trusted Publishing)
+        id: nuget-login
+        if: (github.ref_type == 'tag' && startsWith(github.ref_name, 'v')) || inputs.publish_to_nuget == true
+        uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
+        with:
+          user: ${{ vars.NUGET_USER }}
+
+      - name: Publish to NuGet.org
+        if: (github.ref_type == 'tag' && startsWith(github.ref_name, 'v')) || inputs.publish_to_nuget == true
+        run: >
+          dotnet nuget push "nupkg/*.nupkg"
+          --api-key ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
+          --source https://api.nuget.org/v3/index.json
+          --skip-duplicate
+
+      - name: Create GitHub Release
+        if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: nupkg/*.nupkg
+          generate_release_notes: true
