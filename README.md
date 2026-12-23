@@ -1,5 +1,11 @@
 # System.Windows.Extensions.Native
 
+[![CI](https://github.com/eqxmedia/System.Windows.Extensions.Native/actions/workflows/ci.yml/badge.svg)](https://github.com/eqxmedia/System.Windows.Extensions.Native/actions/workflows/ci.yml)
+[![Quality Gate Status](https://sonarcloud.io/api/project_badges/measure?project=eqxmedianl_System.Windows.Extensions.Native&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=eqxmedianl_System.Windows.Extensions.Native)
+[![Coverage](https://sonarcloud.io/api/project_badges/measure?project=eqxmedianl_System.Windows.Extensions.Native&metric=coverage)](https://sonarcloud.io/summary/new_code?id=eqxmedianl_System.Windows.Extensions.Native)
+[![NuGet](https://img.shields.io/nuget/v/EQXMedia.System.Windows.Extensions.Native.svg)](https://www.nuget.org/packages/EQXMedia.System.Windows.Extensions.Native)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/eqxmedia/System.Windows.Extensions.Native/blob/master/LICENSE)
+
 `EQXMedia.System.Windows.Extensions.Native` is a cross-platform, binary-compatible drop-in replacement for Microsoft's `System.Windows.Extensions` (`System.Media`) package.
 
 Starting with .NET 6, `System.Windows.Extensions` throws `PlatformNotSupportedException` outside Windows. `System.Windows.Extensions.Native` implements the same `System.Media` types and signatures directly on top of each operating system's native audio stack, with zero third-party NuGet dependencies, zero reflection, and full NativeAOT and IL trimming compatibility.
@@ -124,8 +130,8 @@ dotnet test tests/System.Windows.Extensions.Native.Tests/System.Windows.Extensio
 
 ## Changelog
 
-See [CHANGELOG.md](CHANGELOG.md) for the full release history.
+See [CHANGELOG.md](https://github.com/eqxmedia/System.Windows.Extensions.Native/blob/master/CHANGELOG.md) for the full release history.
 
 ## License
 
-MIT License. See [LICENSE](LICENSE) for details. Copyright (c) 2026 EQX Media B.V.
+MIT License. See [LICENSE](https://github.com/eqxmedia/System.Windows.Extensions.Native/blob/master/LICENSE) for details. Copyright (c) 2026 EQX Media B.V.
