@@ -137,6 +137,7 @@ jobs:
           export PATH="${HOME}/.dotnet/tools:${PATH}"
           dotnet sonarscanner begin \
             /k:"eqxmedianl_System.Windows.Extensions.Native" \
+            /n:"System.Windows.Extensions.Native" \
             /o:"eqxmedianl" \
             /d:sonar.token="${SONAR_TOKEN}" \
             /d:sonar.host.url="https://sonarcloud.io" \
