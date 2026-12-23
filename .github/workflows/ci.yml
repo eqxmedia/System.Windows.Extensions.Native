@@ -99,12 +99,12 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
-      - name: Setup Java 17
+      - name: Setup Java 21
         if: steps.check-token.outputs.configured == 'true'
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
-          java-version: '17'
+          java-version: '21'
 
       - name: Cache SonarQube Cloud packages
         if: steps.check-token.outputs.configured == 'true'
