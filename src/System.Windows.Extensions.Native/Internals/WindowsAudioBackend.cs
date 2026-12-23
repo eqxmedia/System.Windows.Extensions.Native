@@ -16,10 +16,22 @@ internal sealed unsafe class WindowsAudioBackend : IAudioBackend
     private const uint MbIconExclamation = 0x00000030;
     private const uint MbIconAsterisk = 0x00000040;
 
+    private static readonly WinMmApi s_defaultApi = new();
     private static ulong s_threadSeq;
 
+    private readonly WinMmApi _api;
     private readonly AudioMixer _mixer = new();
     private readonly object _streamLock = new();
+
+    public WindowsAudioBackend()
+        : this(s_defaultApi)
+    {
+    }
+
+    internal WindowsAudioBackend(WinMmApi api)
+    {
+        _api = api;
+    }
 
     public IAudioPlayback Play(WavAudioData wav, bool loop)
     {
@@ -56,7 +68,7 @@ internal sealed unsafe class WindowsAudioBackend : IAudioBackend
             _ => MbOk,
         };
 
-        MessageBeep(flags);
+        _api.MessageBeep(flags);
     }
 
     private void EnqueueVoice(AudioMixerVoice voice)
@@ -77,7 +89,7 @@ internal sealed unsafe class WindowsAudioBackend : IAudioBackend
     {
         lock (_streamLock)
         {
-            nint evt = CreateEventW(0, bManualReset: false, bInitialState: false, null);
+            nint evt = _api.CreateEvent(0, false, false, null);
             if (evt == 0)
             {
                 _mixer.FailAllVoices();
@@ -98,10 +110,10 @@ internal sealed unsafe class WindowsAudioBackend : IAudioBackend
                 ExtraSize = 0,
             };
 
-            uint openResult = waveOutOpen(out nint hWaveOut, WaveMapper, ref format, evt, 0, CallbackEvent);
+            uint openResult = _api.WaveOutOpen(out nint hWaveOut, WaveMapper, ref format, evt, 0, CallbackEvent);
             if (openResult != 0 || hWaveOut == 0)
             {
-                CloseHandle(evt);
+                _api.CloseHandle(evt);
                 _mixer.FailAllVoices();
                 return;
             }
@@ -128,7 +140,7 @@ internal sealed unsafe class WindowsAudioBackend : IAudioBackend
                     headers[i].Data = pins[i].AddrOfPinnedObject();
                     headers[i].BufferLength = bufferBytes;
 
-                    if (waveOutPrepareHeader(hWaveOut, &headers[i], hdrSize) != 0)
+                    if (_api.WaveOutPrepareHeader(hWaveOut, &headers[i], hdrSize) != 0)
                     {
                         writeFailed = true;
                         return;
@@ -154,7 +166,7 @@ internal sealed unsafe class WindowsAudioBackend : IAudioBackend
 
                         if (slot < 0)
                         {
-                            WaitForSingleObject(evt, 25);
+                            _api.WaitForSingleObject(evt, 25);
                         }
                     }
 
@@ -167,7 +179,7 @@ internal sealed unsafe class WindowsAudioBackend : IAudioBackend
 
                     AudioMixer.ConvertFloatToInt16(mixBuffer, pcmBuffers[slot]);
 
-                    if (waveOutWrite(hWaveOut, &headers[slot], hdrSize) != 0)
+                    if (_api.WaveOutWrite(hWaveOut, &headers[slot], hdrSize) != 0)
                     {
                         writeFailed = true;
                         break;
@@ -182,7 +194,7 @@ internal sealed unsafe class WindowsAudioBackend : IAudioBackend
                 {
                     if (anyStoppedByCaller)
                     {
-                        waveOutReset(hWaveOut);
+                        _api.WaveOutReset(hWaveOut);
                     }
                     else if (wroteAny)
                     {
@@ -203,20 +215,20 @@ internal sealed unsafe class WindowsAudioBackend : IAudioBackend
                                 break;
                             }
 
-                            WaitForSingleObject(evt, 50);
+                            _api.WaitForSingleObject(evt, 50);
                         }
                     }
                 }
             }
             finally
             {
-                waveOutReset(hWaveOut);
+                _api.WaveOutReset(hWaveOut);
 
                 for (int i = 0; i < BufferCount; i++)
                 {
                     if (prepared[i])
                     {
-                        waveOutUnprepareHeader(hWaveOut, &headers[i], hdrSize);
+                        _api.WaveOutUnprepareHeader(hWaveOut, &headers[i], hdrSize);
                     }
                 }
 
@@ -230,8 +242,8 @@ internal sealed unsafe class WindowsAudioBackend : IAudioBackend
                     }
                 }
 
-                waveOutClose(hWaveOut);
-                CloseHandle(evt);
+                _api.WaveOutClose(hWaveOut);
+                _api.CloseHandle(evt);
                 _mixer.CompleteDeferred();
 
                 if (writeFailed)
@@ -242,8 +254,26 @@ internal sealed unsafe class WindowsAudioBackend : IAudioBackend
         }
     }
 
+    internal delegate uint WaveOutOpenDelegate(out nint hWaveOut, uint deviceId, ref WaveFormatEx format, nint callback, nint instance, uint flags);
+    internal delegate uint WaveOutHeaderDelegate(nint hWaveOut, WaveHdr* header, uint size);
+    internal delegate nint CreateEventDelegate(nint securityAttributes, bool bManualReset, bool bInitialState, string? name);
+
+    internal sealed class WinMmApi
+    {
+        public WaveOutOpenDelegate WaveOutOpen { get; init; } = waveOutOpen;
+        public WaveOutHeaderDelegate WaveOutPrepareHeader { get; init; } = waveOutPrepareHeader;
+        public WaveOutHeaderDelegate WaveOutWrite { get; init; } = waveOutWrite;
+        public WaveOutHeaderDelegate WaveOutUnprepareHeader { get; init; } = waveOutUnprepareHeader;
+        public Func<nint, uint> WaveOutReset { get; init; } = waveOutReset;
+        public Func<nint, uint> WaveOutClose { get; init; } = waveOutClose;
+        public Func<uint, bool> MessageBeep { get; init; } = WindowsAudioBackend.MessageBeep;
+        public CreateEventDelegate CreateEvent { get; init; } = CreateEventW;
+        public Func<nint, uint, uint> WaitForSingleObject { get; init; } = WindowsAudioBackend.WaitForSingleObject;
+        public Func<nint, bool> CloseHandle { get; init; } = WindowsAudioBackend.CloseHandle;
+    }
+
     [StructLayout(LayoutKind.Sequential, Pack = 1)]
-    private struct WaveFormatEx
+    internal struct WaveFormatEx
     {
         public ushort FormatTag;
         public ushort Channels;
@@ -255,7 +285,7 @@ internal sealed unsafe class WindowsAudioBackend : IAudioBackend
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct WaveHdr
+    internal struct WaveHdr
     {
         public nint Data;
         public uint BufferLength;

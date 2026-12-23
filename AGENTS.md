@@ -62,6 +62,7 @@ Follow Microsoft's official C# Coding Conventions, `dotnet/runtime` C# coding st
 - **Matching Test Assembly**: Place unit test classes inside a dedicated test assembly named `[AssemblyName].Tests` matching the assembly under test (i.e., `System.Windows.Extensions.Native.Tests` under `tests/System.Windows.Extensions.Native.Tests/`).
 - **One Test Class Per Subject Type**: Place unit tests for each subject class in a dedicated test class named `[ClassName]Tests` (e.g., `SoundPlayerTests`, `SystemSoundTests`, `SystemSoundsTests`, `WavParserTests`, `SystemSoundSynthesizerTests`).
 - **Matching Separate File**: Each `[ClassName]Tests` class must live in its own separate `.cs` file whose file name matches the test class name (`[ClassName]Tests.cs`).
+- **Minimum >80% Coverage (Overall & New Code)**: Maintain **>80% line coverage** (and SonarQube Cloud coverage) on both **overall code** and **new code** as measured by SonarQube Cloud on Linux CI (`ubuntu-latest`). Design OS-specific native backends with injectable internal native API hooks (zero reflection, AOT-clean) so all playback, mixing, and error paths are unit-tested cross-platform rather than skipped on non-native OSes.
 
 ## Multi-Targeting & NuGet Packaging
 - **Naming**: Assembly name is `System.Windows.Extensions.Native`, NuGet package ID is `EQXMedia.System.Windows.Extensions.Native`, and `<RootNamespace>` is `System.Media`.

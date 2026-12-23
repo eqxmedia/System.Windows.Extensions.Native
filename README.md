@@ -1,5 +1,12 @@
 # System.Windows.Extensions.Native
 
+[![NuGet](https://img.shields.io/nuget/v/EQXMedia.System.Windows.Extensions.Native.svg)](https://www.nuget.org/packages/EQXMedia.System.Windows.Extensions.Native) [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/eqxmedia/System.Windows.Extensions.Native/blob/master/LICENSE)
+
+| Branch | CI | Quality Gate | Coverage |
+| --- | --- | --- | --- |
+| **`master`** | [![CI (master)](https://github.com/eqxmedia/System.Windows.Extensions.Native/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/eqxmedia/System.Windows.Extensions.Native/actions/workflows/ci.yml?query=branch%3Amaster) | [![Quality Gate (master)](https://sonarcloud.io/api/project_badges/measure?project=eqxmedianl_System.Windows.Extensions.Native&branch=master&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=eqxmedianl_System.Windows.Extensions.Native&branch=master) | [![Coverage (master)](https://sonarcloud.io/api/project_badges/measure?project=eqxmedianl_System.Windows.Extensions.Native&branch=master&metric=coverage)](https://sonarcloud.io/summary/new_code?id=eqxmedianl_System.Windows.Extensions.Native&branch=master) |
+| **`dev`** | [![CI (dev)](https://github.com/eqxmedia/System.Windows.Extensions.Native/actions/workflows/ci.yml/badge.svg?branch=dev)](https://github.com/eqxmedia/System.Windows.Extensions.Native/actions/workflows/ci.yml?query=branch%3Adev) | [![Quality Gate (dev)](https://sonarcloud.io/api/project_badges/measure?project=eqxmedianl_System.Windows.Extensions.Native&branch=dev&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=eqxmedianl_System.Windows.Extensions.Native&branch=dev) | [![Coverage (dev)](https://sonarcloud.io/api/project_badges/measure?project=eqxmedianl_System.Windows.Extensions.Native&branch=dev&metric=coverage)](https://sonarcloud.io/summary/new_code?id=eqxmedianl_System.Windows.Extensions.Native&branch=dev) |
+
 `EQXMedia.System.Windows.Extensions.Native` is a cross-platform, binary-compatible drop-in replacement for Microsoft's `System.Windows.Extensions` (`System.Media`) package.
 
 Starting with .NET 6, `System.Windows.Extensions` throws `PlatformNotSupportedException` outside Windows. `System.Windows.Extensions.Native` implements the same `System.Media` types and signatures directly on top of each operating system's native audio stack, with zero third-party NuGet dependencies, zero reflection, and full NativeAOT and IL trimming compatibility.
@@ -11,7 +18,7 @@ Starting with .NET 6, `System.Windows.Extensions` throws `PlatformNotSupportedEx
 - **NativeAOT and trimming ready:** Compiled with `<IsAotCompatible>true</IsAotCompatible>` and zero reflection across `.NET 8`, `.NET 9`, `.NET 10`, and `.NET 11`. Consumers need no `ILLink.Descriptors.xml` or trimming workarounds.
 - **Thread-safe:** Designed for concurrent multithreaded playback, loading, property access, and disposal, including games and multi-window desktop apps playing overlapping audio.
 - **Built-in software audio mixer:** All native backends share a 48 kHz stereo software mixer that resamples and mixes overlapping `Play`, `PlayLooping`, `PlaySync`, and synthesized `SystemSounds` calls onto a single output stream per backend, while the browser backend mixes natively via Web Audio's shared `AudioContext`.
-- **Verified quality:** Backed by a dedicated unit test suite (`System.Windows.Extensions.Native.Tests`) with 91 tests, including mixer, multithreaded concurrency, and C-ABI native backend tests.
+- **Verified quality:** Backed by a dedicated unit test suite (`System.Windows.Extensions.Native.Tests`) with 96 tests, including mixer, multithreaded concurrency, and C-ABI native backend tests.
 
 ## Supported Platforms & Backends
 
@@ -124,8 +131,8 @@ dotnet test tests/System.Windows.Extensions.Native.Tests/System.Windows.Extensio
 
 ## Changelog
 
-See [CHANGELOG.md](CHANGELOG.md) for the full release history.
+See [CHANGELOG.md](https://github.com/eqxmedia/System.Windows.Extensions.Native/blob/master/CHANGELOG.md) for the full release history.
 
 ## License
 
-MIT License. See [LICENSE](LICENSE) for details. Copyright (c) 2026 EQX Media B.V.
+MIT License. See [LICENSE](https://github.com/eqxmedia/System.Windows.Extensions.Native/blob/master/LICENSE) for details. Copyright (c) 2026 EQX Media B.V.
