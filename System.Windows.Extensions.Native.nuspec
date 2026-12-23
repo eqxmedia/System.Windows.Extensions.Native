@@ -2,19 +2,19 @@
 <package xmlns="http://schemas.microsoft.com/packaging/2013/05/nuspec.xsd">
   <metadata>
     <id>EQXMedia.System.Windows.Extensions.Native</id>
-    <version>1.1.0</version>
+    <version>1.2.0</version>
     <title>System.Windows.Extensions.Native</title>
     <authors>Jarno Kamminga</authors>
     <owners>EQX Media B.V.</owners>
     <requireLicenseAcceptance>false</requireLicenseAcceptance>
     <license type="expression">MIT</license>
     <projectUrl>https://www.eqxmedia.com/</projectUrl>
-    <icon>icon.png</icon>
+    <icon>eqxmedia_logo.png</icon>
     <readme>README.md</readme>
     <description>A cross-platform, binary-compatible, NativeAOT- and trimming-compatible drop-in replacement for System.Windows.Extensions (System.Media) with zero third-party dependencies and zero reflection. Run existing SoundPlayer, SystemSound, and SystemSounds code unmodified across Windows (WinMM), Linux (PulseAudio/PipeWire, ALSA, and OSS with automatic detection), FreeBSD (PulseAudio/PipeWire with automatic OSS fallback), macOS and iOS (AudioQueue), Android (NDK AAudio), and WebAssembly / Browser (Web Audio API).</description>
     <releaseNotes>Added a shared 48 kHz stereo software audio mixer across all native backends (Windows WinMM, Linux PulseAudio/PipeWire, ALSA, OSS, macOS/iOS CoreAudio AudioQueue, and Android AAudio) so concurrent Play, PlayLooping, PlaySync, and synthesized SystemSounds calls mix cleanly onto a single output stream per backend, with automatic resampling and PCM/IEEE float format conversion.</releaseNotes>
     <copyright>Copyright © 2026 EQX Media B.V.</copyright>
-    <tags>System.Windows.Extensions System.Media SoundPlayer SystemSounds SystemSound Audio AudioMixer Mixer Mixing Resampling Polyphonic WAV PCM AOT NativeAOT Trimming WinMM PulseAudio PipeWire ALSA OSS FreeBSD CoreAudio AudioQueue AAudio WebAudio Cross-Platform Linux macOS Windows Android iOS WebAssembly WASM</tags>
+    <tags>System.Windows.Extensions System.Media SoundPlayer SystemSounds SystemSound PlatformNotSupportedException DropIn Replacement WinForms WPF Avalonia MAUI Blazor Uno Desktop GameDev Audio AudioPlayer AudioMixer Mixer Mixing Resampling Polyphonic Stereo Concurrent Sound SFX SoundEffect Playback Media WAV WAVE PCM IEEEFloat RIFF Beep Chime Alert Notification Synthesizer WaveOut MessageBeep Native WinMM WASAPI PulseAudio PipeWire ALSA OSS CoreAudio AudioQueue AudioToolbox AAudio WebAudio Cross-Platform CrossPlatform MultiPlatform Windows Linux macOS OSX FreeBSD BSD Unix POSIX Android iOS tvOS MacCatalyst WebAssembly WASM Browser AOT NativeAOT Trimming TrimCompatible ZeroDependency DependencyFree Lightweight ZeroReflection Interop PInvoke ThreadSafe CSharp dotnet DotNetCore net8 net9 net10 net11</tags>
     <repository type="git" url="https://github.com/eqxmedia/System.Windows.Extensions.Native.git" />
 
     <dependencies>
@@ -31,7 +31,7 @@
 
   <files>
     <!-- Embedded package icon, README & license -->
-    <file src="icon.png" target="icon.png" />
+    <file src="eqxmedia_logo.png" target="eqxmedia_logo.png" />
     <file src="README.md" target="README.md" />
     <file src="LICENSE" target="LICENSE" />
 
