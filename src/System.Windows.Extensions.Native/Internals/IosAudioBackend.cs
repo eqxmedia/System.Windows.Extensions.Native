@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 
 namespace System.Media.Internals;
 
-internal sealed unsafe class IosAudioBackend : IAudioBackend
+internal sealed class IosAudioBackend : IAudioBackend
 {
     private const string ObjCLib = "/usr/lib/libobjc.A.dylib";
     private const string FoundationLib = "/System/Library/Frameworks/Foundation.framework/Foundation";
@@ -77,6 +77,7 @@ internal sealed unsafe class IosAudioBackend : IAudioBackend
             nint categoryUtf8 = Marshal.StringToHGlobalAnsi("AVAudioSessionCategoryPlayback");
             try
             {
+<<<<<<< Updated upstream
                 nint categoryNsStr = objc_msgSend_IntPtr(nsStringClass, stringWithUtf8Sel, categoryUtf8);
                 nint setCategorySel = sel_registerName("setCategory:error:");
                 nint error = 0;
@@ -84,6 +85,14 @@ internal sealed unsafe class IosAudioBackend : IAudioBackend
 
                 nint setActiveSel = sel_registerName("setActive:error:");
                 objc_msgSend_Bool_OutIntPtr(session, setActiveSel, true, &error);
+=======
+                nint categoryNsStr = _api.MsgSendIntPtr(nsStringClass, stringWithUtf8Sel, categoryUtf8);
+                nint setCategorySel = _api.RegisterSelector("setCategory:error:");
+                _api.MsgSendIntPtrOutIntPtr(session, setCategorySel, categoryNsStr, out _);
+
+                nint setActiveSel = _api.RegisterSelector("setActive:error:");
+                _api.MsgSendBoolOutIntPtr(session, setActiveSel, true, out _);
+>>>>>>> Stashed changes
             }
             finally
             {
@@ -96,6 +105,24 @@ internal sealed unsafe class IosAudioBackend : IAudioBackend
         }
     }
 
+<<<<<<< Updated upstream
+=======
+    internal delegate byte MsgSendIntPtrOutIntPtrDelegate(nint receiver, nint selector, nint arg1, out nint error);
+    internal delegate byte MsgSendBoolOutIntPtrDelegate(nint receiver, nint selector, bool arg1, out nint error);
+
+    internal sealed class IosSessionApi
+    {
+        public Func<string, bool> TryLoadFramework { get; init; } = static path => NativeLibrary.TryLoad(path, out _);
+        public Func<string, nint> GetClass { get; init; } = objc_getClass;
+        public Func<string, nint> RegisterSelector { get; init; } = sel_registerName;
+        public Func<nint, nint, nint> MsgSend { get; init; } = objc_msgSend;
+        public Func<nint, nint, nint, nint> MsgSendIntPtr { get; init; } = objc_msgSend_IntPtr;
+        public MsgSendIntPtrOutIntPtrDelegate MsgSendIntPtrOutIntPtr { get; init; } = objc_msgSend_IntPtr_OutIntPtr;
+        public MsgSendBoolOutIntPtrDelegate MsgSendBoolOutIntPtr { get; init; } = objc_msgSend_Bool_OutIntPtr;
+        public Action<uint> PlaySystemSound { get; init; } = AppleAudioQueuePlayer.PlaySystemSound;
+    }
+
+>>>>>>> Stashed changes
     [DllImport(ObjCLib)]
     private static extern nint objc_getClass(string name);
 
@@ -109,9 +136,9 @@ internal sealed unsafe class IosAudioBackend : IAudioBackend
     private static extern nint objc_msgSend_IntPtr(nint receiver, nint selector, nint arg1);
 
     [DllImport(ObjCLib, EntryPoint = "objc_msgSend")]
-    private static extern byte objc_msgSend_IntPtr_OutIntPtr(nint receiver, nint selector, nint arg1, nint* error);
+    private static extern byte objc_msgSend_IntPtr_OutIntPtr(nint receiver, nint selector, nint arg1, out nint error);
 
     [DllImport(ObjCLib, EntryPoint = "objc_msgSend")]
-    private static extern byte objc_msgSend_Bool_OutIntPtr(nint receiver, nint selector, [MarshalAs(UnmanagedType.I1)] bool arg1, nint* error);
+    private static extern byte objc_msgSend_Bool_OutIntPtr(nint receiver, nint selector, [MarshalAs(UnmanagedType.I1)] bool arg1, out nint error);
 }
 #endif
