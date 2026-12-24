@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 
 namespace System.Media.Internals;
 
-internal sealed unsafe class IosAudioBackend : IAudioBackend
+internal sealed class IosAudioBackend : IAudioBackend
 {
     private const string ObjCLib = "/usr/lib/libobjc.A.dylib";
     private const string FoundationLib = "/System/Library/Frameworks/Foundation.framework/Foundation";
@@ -92,11 +92,10 @@ internal sealed unsafe class IosAudioBackend : IAudioBackend
             {
                 nint categoryNsStr = _api.MsgSendIntPtr(nsStringClass, stringWithUtf8Sel, categoryUtf8);
                 nint setCategorySel = _api.RegisterSelector("setCategory:error:");
-                nint error = 0;
-                _api.MsgSendIntPtrOutIntPtr(session, setCategorySel, categoryNsStr, &error);
+                _api.MsgSendIntPtrOutIntPtr(session, setCategorySel, categoryNsStr, out _);
 
                 nint setActiveSel = _api.RegisterSelector("setActive:error:");
-                _api.MsgSendBoolOutIntPtr(session, setActiveSel, true, &error);
+                _api.MsgSendBoolOutIntPtr(session, setActiveSel, true, out _);
             }
             finally
             {
@@ -109,8 +108,8 @@ internal sealed unsafe class IosAudioBackend : IAudioBackend
         }
     }
 
-    internal delegate byte MsgSendIntPtrOutIntPtrDelegate(nint receiver, nint selector, nint arg1, nint* error);
-    internal delegate byte MsgSendBoolOutIntPtrDelegate(nint receiver, nint selector, bool arg1, nint* error);
+    internal delegate byte MsgSendIntPtrOutIntPtrDelegate(nint receiver, nint selector, nint arg1, out nint error);
+    internal delegate byte MsgSendBoolOutIntPtrDelegate(nint receiver, nint selector, bool arg1, out nint error);
 
     internal sealed class IosSessionApi
     {
@@ -137,9 +136,9 @@ internal sealed unsafe class IosAudioBackend : IAudioBackend
     private static extern nint objc_msgSend_IntPtr(nint receiver, nint selector, nint arg1);
 
     [DllImport(ObjCLib, EntryPoint = "objc_msgSend")]
-    private static extern byte objc_msgSend_IntPtr_OutIntPtr(nint receiver, nint selector, nint arg1, nint* error);
+    private static extern byte objc_msgSend_IntPtr_OutIntPtr(nint receiver, nint selector, nint arg1, out nint error);
 
     [DllImport(ObjCLib, EntryPoint = "objc_msgSend")]
-    private static extern byte objc_msgSend_Bool_OutIntPtr(nint receiver, nint selector, [MarshalAs(UnmanagedType.I1)] bool arg1, nint* error);
+    private static extern byte objc_msgSend_Bool_OutIntPtr(nint receiver, nint selector, [MarshalAs(UnmanagedType.I1)] bool arg1, out nint error);
 }
 #endif

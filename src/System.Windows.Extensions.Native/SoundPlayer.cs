@@ -303,7 +303,7 @@ public class SoundPlayer : Component, ISerializable
             {
                 OnLoadCompleted(args);
             }
-        });
+        }, CancellationToken.None);
     }
 
     /// <summary>

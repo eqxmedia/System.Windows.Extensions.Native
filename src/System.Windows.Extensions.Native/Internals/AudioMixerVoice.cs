@@ -10,7 +10,7 @@ internal sealed class AudioMixerVoice : IAudioPlayback
     private readonly int _totalFrames;
     private readonly ManualResetEventSlim _completed = new(false);
     private double _framePosition;
-    private volatile bool _stopped;
+    private bool _stopped;
     private int _disposed;
 
     public AudioMixerVoice(WavAudioData wav, bool loop)
@@ -20,7 +20,7 @@ internal sealed class AudioMixerVoice : IAudioPlayback
         _totalFrames = wav.BlockAlign > 0 ? wav.DataLength / wav.BlockAlign : 0;
     }
 
-    public bool IsStopped => _stopped;
+    public bool IsStopped => Volatile.Read(ref _stopped);
 
     public static bool IsSupportedWav(WavAudioData wav)
     {
@@ -42,7 +42,7 @@ internal sealed class AudioMixerVoice : IAudioPlayback
 
     public bool MixInto(Span<float> mixBuffer, int outputFrames, int outputSampleRate)
     {
-        if (_stopped || _totalFrames <= 0)
+        if (IsStopped || _totalFrames <= 0)
         {
             return true;
         }
@@ -51,7 +51,7 @@ internal sealed class AudioMixerVoice : IAudioPlayback
 
         for (int outFrame = 0; outFrame < outputFrames; outFrame++)
         {
-            if (_stopped)
+            if (IsStopped)
             {
                 return true;
             }
@@ -106,7 +106,7 @@ internal sealed class AudioMixerVoice : IAudioPlayback
 
     public void Stop()
     {
-        _stopped = true;
+        Volatile.Write(ref _stopped, true);
         _completed.Set();
     }
 
