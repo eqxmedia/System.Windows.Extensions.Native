@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 
 namespace System.Media.Internals;
 
-internal sealed class IosAudioBackend : IAudioBackend
+internal sealed partial class IosAudioBackend : IAudioBackend
 {
     private const string ObjCLib = "/usr/lib/libobjc.A.dylib";
     private const string FoundationLib = "/System/Library/Frameworks/Foundation.framework/Foundation";
@@ -111,7 +111,7 @@ internal sealed class IosAudioBackend : IAudioBackend
     internal delegate byte MsgSendIntPtrOutIntPtrDelegate(nint receiver, nint selector, nint arg1, out nint error);
     internal delegate byte MsgSendBoolOutIntPtrDelegate(nint receiver, nint selector, bool arg1, out nint error);
 
-    internal sealed class IosSessionApi
+    internal sealed partial class IosSessionApi
     {
         public Func<string, bool> TryLoadFramework { get; init; } = static path => NativeLibrary.TryLoad(path, out _);
         public Func<string, nint> GetClass { get; init; } = objc_getClass;
@@ -121,24 +121,24 @@ internal sealed class IosAudioBackend : IAudioBackend
         public MsgSendIntPtrOutIntPtrDelegate MsgSendIntPtrOutIntPtr { get; init; } = objc_msgSend_IntPtr_OutIntPtr;
         public MsgSendBoolOutIntPtrDelegate MsgSendBoolOutIntPtr { get; init; } = objc_msgSend_Bool_OutIntPtr;
         public Action<uint> PlaySystemSound { get; init; } = AppleAudioQueuePlayer.PlaySystemSound;
+
+        [LibraryImport(ObjCLib, StringMarshalling = StringMarshalling.Utf8)]
+        private static partial nint objc_getClass(string name);
+
+        [LibraryImport(ObjCLib, StringMarshalling = StringMarshalling.Utf8)]
+        private static partial nint sel_registerName(string name);
+
+        [LibraryImport(ObjCLib, EntryPoint = "objc_msgSend")]
+        private static partial nint objc_msgSend(nint receiver, nint selector);
+
+        [LibraryImport(ObjCLib, EntryPoint = "objc_msgSend")]
+        private static partial nint objc_msgSend_IntPtr(nint receiver, nint selector, nint arg1);
+
+        [LibraryImport(ObjCLib, EntryPoint = "objc_msgSend")]
+        private static partial byte objc_msgSend_IntPtr_OutIntPtr(nint receiver, nint selector, nint arg1, out nint error);
+
+        [LibraryImport(ObjCLib, EntryPoint = "objc_msgSend")]
+        private static partial byte objc_msgSend_Bool_OutIntPtr(nint receiver, nint selector, [MarshalAs(UnmanagedType.I1)] bool arg1, out nint error);
     }
-
-    [DllImport(ObjCLib)]
-    private static extern nint objc_getClass(string name);
-
-    [DllImport(ObjCLib)]
-    private static extern nint sel_registerName(string name);
-
-    [DllImport(ObjCLib, EntryPoint = "objc_msgSend")]
-    private static extern nint objc_msgSend(nint receiver, nint selector);
-
-    [DllImport(ObjCLib, EntryPoint = "objc_msgSend")]
-    private static extern nint objc_msgSend_IntPtr(nint receiver, nint selector, nint arg1);
-
-    [DllImport(ObjCLib, EntryPoint = "objc_msgSend")]
-    private static extern byte objc_msgSend_IntPtr_OutIntPtr(nint receiver, nint selector, nint arg1, out nint error);
-
-    [DllImport(ObjCLib, EntryPoint = "objc_msgSend")]
-    private static extern byte objc_msgSend_Bool_OutIntPtr(nint receiver, nint selector, [MarshalAs(UnmanagedType.I1)] bool arg1, out nint error);
 }
 #endif
