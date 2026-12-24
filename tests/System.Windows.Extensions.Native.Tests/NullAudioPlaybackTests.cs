@@ -8,7 +8,9 @@ public sealed class NullAudioPlaybackTests
     [Fact]
     public void StopAndDispose_AreSafeNoOps()
     {
-        NullAudioPlayback.Instance.Stop();
-        NullAudioPlayback.Instance.Dispose();
+        NullAudioPlayback instance = NullAudioPlayback.Instance;
+        instance.Stop();
+        instance.Dispose();
+        Assert.Same(NullAudioPlayback.Instance, instance);
     }
 }

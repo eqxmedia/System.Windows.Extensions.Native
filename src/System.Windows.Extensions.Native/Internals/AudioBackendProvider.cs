@@ -12,11 +12,14 @@ internal static class AudioBackendProvider
         s_overrideBackend = backend;
     }
 
+#if BROWSER
+    private static BrowserAudioBackend CreateDefaultBackend()
+    {
+        return new BrowserAudioBackend();
+    }
+#else
     private static IAudioBackend CreateDefaultBackend()
     {
-#if BROWSER
-        return new BrowserAudioBackend();
-#else
         if (OperatingSystem.IsWindows())
         {
             return new WindowsAudioBackend();
@@ -48,6 +51,6 @@ internal static class AudioBackendProvider
         }
 
         return NullAudioBackend.Instance;
-#endif
     }
+#endif
 }

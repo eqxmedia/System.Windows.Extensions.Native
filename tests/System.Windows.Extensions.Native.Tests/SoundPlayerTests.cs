@@ -108,11 +108,13 @@ public sealed class SoundPlayerTests
             player.Play();
             if (i % 3 == 0)
             {
-                Thread.Sleep(5);
+                Thread.Yield();
             }
 
             player.Stop();
         }
+
+        Assert.True(player.IsLoadCompleted);
     }
 
     [Fact]

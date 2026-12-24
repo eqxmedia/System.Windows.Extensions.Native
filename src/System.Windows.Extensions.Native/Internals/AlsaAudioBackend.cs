@@ -16,7 +16,11 @@ internal sealed unsafe class AlsaAudioBackend : IAudioBackend
 
     private readonly AlsaApi? _api;
     private readonly AudioMixer _mixer = new();
+#if NET9_0_OR_GREATER
+    private readonly Lock _streamLock = new();
+#else
     private readonly object _streamLock = new();
+#endif
 
     public AlsaAudioBackend()
         : this(s_api)
@@ -89,19 +93,11 @@ internal sealed unsafe class AlsaAudioBackend : IAudioBackend
 
         lock (_streamLock)
         {
-            nint handle = 0;
-            nint deviceNamePtr = Marshal.StringToHGlobalAnsi("default");
-            try
+            nint handle = OpenDevice(_api);
+            if (handle == 0)
             {
-                if (_api.PcmOpen(&handle, deviceNamePtr, SndPcmStreamPlayback, 0) < 0 || handle == 0)
-                {
-                    _mixer.FailAllVoices();
-                    return;
-                }
-            }
-            finally
-            {
-                Marshal.FreeHGlobal(deviceNamePtr);
+                _mixer.FailAllVoices();
+                return;
             }
 
             bool anyStoppedByCaller = false;
@@ -136,33 +132,9 @@ internal sealed unsafe class AlsaAudioBackend : IAudioBackend
 
                     AudioMixer.ConvertFloatToInt16(mixBuffer, pcmBuffer);
 
-                    fixed (short* pcmPtr = pcmBuffer)
+                    if (!WritePcmChunk(_api, handle, pcmBuffer))
                     {
-                        int frameOffset = 0;
-                        while (frameOffset < AudioMixer.ChunkFrames)
-                        {
-                            nint written = _api.PcmWriteI(
-                                handle,
-                                pcmPtr + (frameOffset * AudioMixer.Channels),
-                                (nuint)(AudioMixer.ChunkFrames - frameOffset));
-
-                            if (written < 0)
-                            {
-                                if (_api.PcmRecover(handle, (int)written, 1) < 0)
-                                {
-                                    writeFailed = true;
-                                    break;
-                                }
-
-                                continue;
-                            }
-
-                            frameOffset += (int)written;
-                        }
-                    }
-
-                    if (writeFailed)
-                    {
+                        writeFailed = true;
                         break;
                     }
 
@@ -193,6 +165,49 @@ internal sealed unsafe class AlsaAudioBackend : IAudioBackend
                 }
             }
         }
+    }
+
+    private static nint OpenDevice(AlsaApi api)
+    {
+        nint handle = 0;
+        nint deviceNamePtr = Marshal.StringToHGlobalAnsi("default");
+        try
+        {
+            return api.PcmOpen(&handle, deviceNamePtr, SndPcmStreamPlayback, 0) < 0 ? 0 : handle;
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(deviceNamePtr);
+        }
+    }
+
+    private static bool WritePcmChunk(AlsaApi api, nint handle, short[] pcmBuffer)
+    {
+        fixed (short* pcmPtr = pcmBuffer)
+        {
+            int frameOffset = 0;
+            while (frameOffset < AudioMixer.ChunkFrames)
+            {
+                nint written = api.PcmWriteI(
+                    handle,
+                    pcmPtr + (frameOffset * AudioMixer.Channels),
+                    (nuint)(AudioMixer.ChunkFrames - frameOffset));
+
+                if (written < 0)
+                {
+                    if (api.PcmRecover(handle, (int)written, 1) < 0)
+                    {
+                        return false;
+                    }
+
+                    continue;
+                }
+
+                frameOffset += (int)written;
+            }
+        }
+
+        return true;
     }
 
     internal sealed class AlsaApi

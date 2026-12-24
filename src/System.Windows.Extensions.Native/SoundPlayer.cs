@@ -7,13 +7,19 @@ namespace System.Media;
 /// <summary>
 /// Controls playback of a sound from a .wav file or stream.
 /// </summary>
+[Serializable]
 [ToolboxItem(false)]
 public class SoundPlayer : Component, ISerializable
 {
     private const int DefaultLoadTimeout = 10000;
 
+#if NET9_0_OR_GREATER
+    private readonly Lock _sync = new();
+    private readonly Lock _loadSync = new();
+#else
     private readonly object _sync = new();
     private readonly object _loadSync = new();
+#endif
     private string _soundLocation = string.Empty;
     private Stream? _stream;
     private object? _tag;
@@ -254,56 +260,58 @@ public class SoundPlayer : Component, ISerializable
         }
 
         SynchronizationContext? syncContext = SynchronizationContext.Current;
-        _ = Task.Run(() =>
-        {
-            Exception? error = null;
-            bool cancelled = false;
-            WavAudioData? audio = null;
+        _ = Task.Run(() => LoadAsyncWorker(cts, syncContext), CancellationToken.None);
+    }
 
-            try
+    private void LoadAsyncWorker(CancellationTokenSource cts, SynchronizationContext? syncContext)
+    {
+        Exception? error = null;
+        bool cancelled = false;
+        WavAudioData? audio = null;
+
+        try
+        {
+            audio = LoadAudioDataCore(cts.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            cancelled = true;
+        }
+        catch (Exception ex)
+        {
+            error = ex;
+        }
+        finally
+        {
+            lock (_sync)
             {
-                audio = LoadAudioDataCore(cts.Token);
-            }
-            catch (OperationCanceledException)
-            {
-                cancelled = true;
-            }
-            catch (Exception ex)
-            {
-                error = ex;
-            }
-            finally
-            {
-                lock (_sync)
+                if (ReferenceEquals(_loadCts, cts))
                 {
-                    if (ReferenceEquals(_loadCts, cts))
+                    _loadCts = null;
+                    if (!cancelled && error is null && !_disposed)
                     {
-                        _loadCts = null;
-                        if (!cancelled && error is null && !_disposed)
-                        {
-                            _loadedAudio = audio;
-                            _isLoadCompleted = true;
-                        }
+                        _loadedAudio = audio;
+                        _isLoadCompleted = true;
                     }
                 }
-
-                cts.Dispose();
             }
 
-            var args = new AsyncCompletedEventArgs(error, cancelled, userState: null);
-            if (syncContext is not null)
+            cts.Dispose();
+        }
+
+        var args = new AsyncCompletedEventArgs(error, cancelled, userState: null);
+        if (syncContext is not null)
+        {
+            syncContext.Post(static state =>
             {
-                syncContext.Post(static state =>
-                {
-                    var (player, e) = ((SoundPlayer, AsyncCompletedEventArgs))state!;
-                    player.OnLoadCompleted(e);
-                }, (this, args));
-            }
-            else
-            {
-                OnLoadCompleted(args);
-            }
-        }, CancellationToken.None);
+                var (player, e) = ((SoundPlayer, AsyncCompletedEventArgs))state!;
+                player.OnLoadCompleted(e);
+            }, (this, args));
+        }
+        else
+        {
+            OnLoadCompleted(args);
+        }
     }
 
     /// <summary>

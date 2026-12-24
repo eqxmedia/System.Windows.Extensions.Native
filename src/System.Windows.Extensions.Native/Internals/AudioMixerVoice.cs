@@ -51,29 +51,9 @@ internal sealed class AudioMixerVoice : IAudioPlayback
 
         for (int outFrame = 0; outFrame < outputFrames; outFrame++)
         {
-            if (IsStopped)
+            if (IsStopped || !TryResolveFrameIndices(out int i0, out int i1, out float frac))
             {
                 return true;
-            }
-
-            if (_framePosition >= _totalFrames)
-            {
-                if (_loop)
-                {
-                    _framePosition %= _totalFrames;
-                }
-                else
-                {
-                    return true;
-                }
-            }
-
-            int i0 = (int)_framePosition;
-            float frac = (float)(_framePosition - i0);
-            int i1 = i0 + 1;
-            if (i1 >= _totalFrames)
-            {
-                i1 = _loop ? 0 : i0;
             }
 
             ReadStereoFrame(_wav, i0, out float l0, out float r0);
@@ -86,12 +66,29 @@ internal sealed class AudioMixerVoice : IAudioPlayback
             _framePosition += step;
         }
 
-        if (!_loop && _framePosition >= _totalFrames)
+        return !_loop && _framePosition >= _totalFrames;
+    }
+
+    private bool TryResolveFrameIndices(out int i0, out int i1, out float frac)
+    {
+        if (_framePosition >= _totalFrames)
         {
-            return true;
+            if (!_loop)
+            {
+                i0 = 0;
+                i1 = 0;
+                frac = 0f;
+                return false;
+            }
+
+            _framePosition %= _totalFrames;
         }
 
-        return false;
+        i0 = (int)_framePosition;
+        frac = (float)(_framePosition - i0);
+        int next = i0 + 1;
+        i1 = next < _totalFrames ? next : (_loop ? 0 : i0);
+        return true;
     }
 
     public void Wait()
