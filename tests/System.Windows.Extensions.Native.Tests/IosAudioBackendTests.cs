@@ -5,7 +5,7 @@ using Xunit;
 namespace System.Windows.Extensions.Native.Tests;
 
 [Collection(AudioBackendTestCollection.Name)]
-public sealed unsafe class IosAudioBackendTests
+public sealed class IosAudioBackendTests
 {
     [Fact]
     public void PlayPlaySyncAndSystemSounds_ActivateSessionOnceAndDispatchSoundIds()
@@ -26,13 +26,15 @@ public sealed unsafe class IosAudioBackendTests
             RegisterSelector = _ => 0x300,
             MsgSend = (_, _) => 0x400,
             MsgSendIntPtr = (_, _, _) => 0x500,
-            MsgSendIntPtrOutIntPtr = (_, _, _, _) =>
+            MsgSendIntPtrOutIntPtr = (nint _, nint _, nint _, out nint error) =>
             {
+                error = 0;
                 Interlocked.Increment(ref setCategoryCalls);
                 return 1;
             },
-            MsgSendBoolOutIntPtr = (_, _, _, _) =>
+            MsgSendBoolOutIntPtr = (nint _, nint _, bool _, out nint error) =>
             {
+                error = 0;
                 Interlocked.Increment(ref setActiveCalls);
                 return 1;
             },

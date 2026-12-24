@@ -1,10 +1,12 @@
 #if !BROWSER
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using System.Runtime.InteropServices;
 
 namespace System.Media.Internals;
 
+[SuppressMessage("Security", "S6640:Make sure that using \"unsafe\" is safe here.", Justification = "Direct native C-ABI audio interop requires unmanaged pointers for zero-reflection NativeAOT compatibility.")]
 internal sealed unsafe class PulseAudioBackend : IAudioBackend
 {
     private const int PaStreamPlayback = 1;
