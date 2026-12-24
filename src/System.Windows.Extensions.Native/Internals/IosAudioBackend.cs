@@ -9,9 +9,22 @@ internal sealed class IosAudioBackend : IAudioBackend
     private const string FoundationLib = "/System/Library/Frameworks/Foundation.framework/Foundation";
     private const string AVFoundationLib = "/System/Library/Frameworks/AVFoundation.framework/AVFoundation";
 
-    private static int s_sessionInitialized;
+    private static readonly IosSessionApi s_defaultApi = new();
 
-    private readonly AppleAudioQueuePlayer _player = new();
+    private readonly AppleAudioQueuePlayer _player;
+    private readonly IosSessionApi _api;
+    private int _sessionInitialized;
+
+    public IosAudioBackend()
+        : this(new AppleAudioQueuePlayer(), s_defaultApi)
+    {
+    }
+
+    internal IosAudioBackend(AppleAudioQueuePlayer player, IosSessionApi api)
+    {
+        _player = player;
+        _api = api;
+    }
 
     public IAudioPlayback Play(WavAudioData wav, bool loop)
     {
@@ -39,7 +52,7 @@ internal sealed class IosAudioBackend : IAudioBackend
 
         try
         {
-            AppleAudioQueuePlayer.PlaySystemSound(soundId);
+            _api.PlaySystemSound(soundId);
         }
         catch
         {
@@ -47,52 +60,42 @@ internal sealed class IosAudioBackend : IAudioBackend
         }
     }
 
-    private static void EnsureAudioSessionActive()
+    private void EnsureAudioSessionActive()
     {
-        if (Interlocked.Exchange(ref s_sessionInitialized, 1) != 0)
+        if (Interlocked.Exchange(ref _sessionInitialized, 1) != 0)
         {
             return;
         }
 
         try
         {
-            NativeLibrary.TryLoad(FoundationLib, out _);
-            NativeLibrary.TryLoad(AVFoundationLib, out _);
+            _api.TryLoadFramework(FoundationLib);
+            _api.TryLoadFramework(AVFoundationLib);
 
-            nint avAudioSessionClass = objc_getClass("AVAudioSession");
+            nint avAudioSessionClass = _api.GetClass("AVAudioSession");
             if (avAudioSessionClass == 0)
             {
                 return;
             }
 
-            nint sharedSel = sel_registerName("sharedInstance");
-            nint session = objc_msgSend(avAudioSessionClass, sharedSel);
+            nint sharedSel = _api.RegisterSelector("sharedInstance");
+            nint session = _api.MsgSend(avAudioSessionClass, sharedSel);
             if (session == 0)
             {
                 return;
             }
 
-            nint nsStringClass = objc_getClass("NSString");
-            nint stringWithUtf8Sel = sel_registerName("stringWithUTF8String:");
+            nint nsStringClass = _api.GetClass("NSString");
+            nint stringWithUtf8Sel = _api.RegisterSelector("stringWithUTF8String:");
             nint categoryUtf8 = Marshal.StringToHGlobalAnsi("AVAudioSessionCategoryPlayback");
             try
             {
-<<<<<<< Updated upstream
-                nint categoryNsStr = objc_msgSend_IntPtr(nsStringClass, stringWithUtf8Sel, categoryUtf8);
-                nint setCategorySel = sel_registerName("setCategory:error:");
-                nint error = 0;
-                objc_msgSend_IntPtr_OutIntPtr(session, setCategorySel, categoryNsStr, &error);
-
-                nint setActiveSel = sel_registerName("setActive:error:");
-                objc_msgSend_Bool_OutIntPtr(session, setActiveSel, true, &error);
-=======
                 nint categoryNsStr = _api.MsgSendIntPtr(nsStringClass, stringWithUtf8Sel, categoryUtf8);
                 nint setCategorySel = _api.RegisterSelector("setCategory:error:");
                 _api.MsgSendIntPtrOutIntPtr(session, setCategorySel, categoryNsStr, out _);
 
                 nint setActiveSel = _api.RegisterSelector("setActive:error:");
                 _api.MsgSendBoolOutIntPtr(session, setActiveSel, true, out _);
->>>>>>> Stashed changes
             }
             finally
             {
@@ -105,8 +108,6 @@ internal sealed class IosAudioBackend : IAudioBackend
         }
     }
 
-<<<<<<< Updated upstream
-=======
     internal delegate byte MsgSendIntPtrOutIntPtrDelegate(nint receiver, nint selector, nint arg1, out nint error);
     internal delegate byte MsgSendBoolOutIntPtrDelegate(nint receiver, nint selector, bool arg1, out nint error);
 
@@ -122,7 +123,6 @@ internal sealed class IosAudioBackend : IAudioBackend
         public Action<uint> PlaySystemSound { get; init; } = AppleAudioQueuePlayer.PlaySystemSound;
     }
 
->>>>>>> Stashed changes
     [DllImport(ObjCLib)]
     private static extern nint objc_getClass(string name);
 
