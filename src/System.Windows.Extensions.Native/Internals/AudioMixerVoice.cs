@@ -87,7 +87,14 @@ internal sealed class AudioMixerVoice : IAudioPlayback
         i0 = (int)_framePosition;
         frac = (float)(_framePosition - i0);
         int next = i0 + 1;
-        i1 = next < _totalFrames ? next : (_loop ? 0 : i0);
+        if (next < _totalFrames)
+        {
+            i1 = next;
+        }
+        else
+        {
+            i1 = _loop ? 0 : i0;
+        }
         return true;
     }
 
