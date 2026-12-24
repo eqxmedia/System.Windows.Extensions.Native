@@ -5,7 +5,7 @@ using System.Runtime.InteropServices;
 namespace System.Media.Internals;
 
 [SuppressMessage("Security", "S6640:Make sure that using \"unsafe\" is safe here.", Justification = "Direct native C-ABI audio interop requires unmanaged pointers for zero-reflection NativeAOT compatibility.")]
-internal sealed unsafe class WindowsAudioBackend : IAudioBackend
+internal sealed unsafe partial class WindowsAudioBackend : IAudioBackend
 {
     private const uint WaveMapper = 0xFFFFFFFF;
     private const uint CallbackEvent = 0x00050000;
@@ -260,7 +260,7 @@ internal sealed unsafe class WindowsAudioBackend : IAudioBackend
     internal delegate uint WaveOutHeaderDelegate(nint hWaveOut, WaveHdr* header, uint size);
     internal delegate nint CreateEventDelegate(nint securityAttributes, bool bManualReset, bool bInitialState, string? name);
 
-    internal sealed class WinMmApi
+    internal sealed partial class WinMmApi
     {
         public WaveOutOpenDelegate WaveOutOpen { get; init; } = waveOutOpen;
         public WaveOutHeaderDelegate WaveOutPrepareHeader { get; init; } = waveOutPrepareHeader;
@@ -268,10 +268,42 @@ internal sealed unsafe class WindowsAudioBackend : IAudioBackend
         public WaveOutHeaderDelegate WaveOutUnprepareHeader { get; init; } = waveOutUnprepareHeader;
         public Func<nint, uint> WaveOutReset { get; init; } = waveOutReset;
         public Func<nint, uint> WaveOutClose { get; init; } = waveOutClose;
-        public Func<uint, bool> MessageBeep { get; init; } = WindowsAudioBackend.MessageBeep;
+        public Func<uint, bool> MessageBeep { get; init; } = MessageBeepNative;
         public CreateEventDelegate CreateEvent { get; init; } = CreateEventW;
-        public Func<nint, uint, uint> WaitForSingleObject { get; init; } = WindowsAudioBackend.WaitForSingleObject;
-        public Func<nint, bool> CloseHandle { get; init; } = WindowsAudioBackend.CloseHandle;
+        public Func<nint, uint, uint> WaitForSingleObject { get; init; } = WaitForSingleObjectNative;
+        public Func<nint, bool> CloseHandle { get; init; } = CloseHandleNative;
+
+        [LibraryImport("winmm.dll")]
+        private static partial uint waveOutOpen(out nint hWaveOut, uint deviceId, ref WaveFormatEx format, nint callback, nint instance, uint flags);
+
+        [LibraryImport("winmm.dll")]
+        private static partial uint waveOutPrepareHeader(nint hWaveOut, WaveHdr* header, uint size);
+
+        [LibraryImport("winmm.dll")]
+        private static partial uint waveOutWrite(nint hWaveOut, WaveHdr* header, uint size);
+
+        [LibraryImport("winmm.dll")]
+        private static partial uint waveOutUnprepareHeader(nint hWaveOut, WaveHdr* header, uint size);
+
+        [LibraryImport("winmm.dll")]
+        private static partial uint waveOutReset(nint hWaveOut);
+
+        [LibraryImport("winmm.dll")]
+        private static partial uint waveOutClose(nint hWaveOut);
+
+        [LibraryImport("user32.dll", EntryPoint = "MessageBeep")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static partial bool MessageBeepNative(uint type);
+
+        [LibraryImport("kernel32.dll", StringMarshalling = StringMarshalling.Utf16)]
+        private static partial nint CreateEventW(nint securityAttributes, [MarshalAs(UnmanagedType.Bool)] bool bManualReset, [MarshalAs(UnmanagedType.Bool)] bool bInitialState, string? name);
+
+        [LibraryImport("kernel32.dll", EntryPoint = "WaitForSingleObject")]
+        private static partial uint WaitForSingleObjectNative(nint handle, uint milliseconds);
+
+        [LibraryImport("kernel32.dll", EntryPoint = "CloseHandle")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static partial bool CloseHandleNative(nint handle);
     }
 
     [StructLayout(LayoutKind.Sequential, Pack = 1)]
@@ -298,35 +330,5 @@ internal sealed unsafe class WindowsAudioBackend : IAudioBackend
         public nint Next;
         public nint Reserved;
     }
-
-    [DllImport("winmm.dll")]
-    private static extern uint waveOutOpen(out nint hWaveOut, uint deviceId, ref WaveFormatEx format, nint callback, nint instance, uint flags);
-
-    [DllImport("winmm.dll")]
-    private static extern uint waveOutPrepareHeader(nint hWaveOut, WaveHdr* header, uint size);
-
-    [DllImport("winmm.dll")]
-    private static extern uint waveOutWrite(nint hWaveOut, WaveHdr* header, uint size);
-
-    [DllImport("winmm.dll")]
-    private static extern uint waveOutUnprepareHeader(nint hWaveOut, WaveHdr* header, uint size);
-
-    [DllImport("winmm.dll")]
-    private static extern uint waveOutReset(nint hWaveOut);
-
-    [DllImport("winmm.dll")]
-    private static extern uint waveOutClose(nint hWaveOut);
-
-    [DllImport("user32.dll")]
-    private static extern bool MessageBeep(uint type);
-
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
-    private static extern nint CreateEventW(nint securityAttributes, bool bManualReset, bool bInitialState, string? name);
-
-    [DllImport("kernel32.dll")]
-    private static extern uint WaitForSingleObject(nint handle, uint milliseconds);
-
-    [DllImport("kernel32.dll")]
-    private static extern bool CloseHandle(nint handle);
 }
 #endif
