@@ -17,7 +17,11 @@ internal sealed unsafe class AppleAudioQueuePlayer
 
     private readonly AudioQueueApi? _api;
     private readonly AudioMixer _mixer = new();
+#if NET9_0_OR_GREATER
+    private readonly Lock _queueLock = new();
+#else
     private readonly object _queueLock = new();
+#endif
     private readonly AudioQueueOutputCallback _callbackDelegate;
     private readonly float[] _mixBuffer = new float[AudioMixer.ChunkSamples];
     private nint _queue;
@@ -66,9 +70,9 @@ internal sealed unsafe class AppleAudioQueuePlayer
 
     public static void PlaySystemSound(uint systemSoundId)
     {
-        if (s_defaultApi is not null && s_defaultApi.PlaySystemSound != null)
+        if (s_defaultApi is not null && s_defaultApi.PlaySystemSoundNative != null)
         {
-            s_defaultApi.PlaySystemSound(systemSoundId);
+            s_defaultApi.PlaySystemSoundNative(systemSoundId);
         }
     }
 
@@ -282,7 +286,7 @@ internal sealed unsafe class AppleAudioQueuePlayer
         public delegate* unmanaged[Cdecl]<nint, nint, int> Start;
         public delegate* unmanaged[Cdecl]<nint, byte, int> Stop;
         public delegate* unmanaged[Cdecl]<nint, byte, int> Dispose;
-        public delegate* unmanaged[Cdecl]<uint, void> PlaySystemSound;
+        public delegate* unmanaged[Cdecl]<uint, void> PlaySystemSoundNative;
 
         public static AudioQueueApi? TryLoad()
         {
@@ -313,7 +317,7 @@ internal sealed unsafe class AppleAudioQueuePlayer
                 Start = (delegate* unmanaged[Cdecl]<nint, nint, int>)start,
                 Stop = (delegate* unmanaged[Cdecl]<nint, byte, int>)stop,
                 Dispose = (delegate* unmanaged[Cdecl]<nint, byte, int>)dispose,
-                PlaySystemSound = (delegate* unmanaged[Cdecl]<uint, void>)playSysSound,
+                PlaySystemSoundNative = (delegate* unmanaged[Cdecl]<uint, void>)playSysSound,
             };
         }
     }

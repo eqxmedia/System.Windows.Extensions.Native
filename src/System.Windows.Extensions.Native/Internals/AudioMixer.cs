@@ -8,7 +8,11 @@ internal sealed class AudioMixer
     public const int ChunkFrames = 1024;
     public const int ChunkSamples = ChunkFrames * Channels;
 
+#if NET9_0_OR_GREATER
+    private readonly Lock _lock = new();
+#else
     private readonly object _lock = new();
+#endif
     private readonly List<AudioMixerVoice> _voices = [];
     private readonly List<AudioMixerVoice> _activeVoices = [];
     private readonly List<AudioMixerVoice> _justFinished = [];

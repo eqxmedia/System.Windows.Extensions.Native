@@ -46,7 +46,7 @@ public sealed unsafe class AppleAudioQueuePlayerTests
             Start = &MockStart,
             Stop = &MockStop,
             Dispose = &MockDispose,
-            PlaySystemSound = null,
+            PlaySystemSoundNative = null,
         };
     }
 
