@@ -106,11 +106,17 @@ jobs:
         shell: pwsh
         env:
           NUGET_API_KEY: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
-        run: >
-          dotnet nuget push "nupkg/*.nupkg"
-          --api-key $env:NUGET_API_KEY
-          --source https://api.nuget.org/v3/index.json
-          --skip-duplicate
+        run: |
+          $packages = Get-ChildItem -Path "nupkg" -Filter "*.nupkg"
+          if ($packages.Count -eq 0) {
+            Write-Error "No .nupkg files found in nupkg/."
+            exit 1
+          }
+          foreach ($pkg in $packages) {
+            Write-Host "Publishing $($pkg.Name)..."
+            dotnet nuget push $pkg.FullName --api-key $env:NUGET_API_KEY --source https://api.nuget.org/v3/index.json --skip-duplicate
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
 
       - name: Create GitHub Release
         if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
