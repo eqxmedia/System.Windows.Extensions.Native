@@ -24,6 +24,7 @@ jobs:
   pack-and-publish:
     name: Pack & Publish NuGet Package
     runs-on: windows-latest
+    environment: production
 
     steps:
       - name: Checkout repository
