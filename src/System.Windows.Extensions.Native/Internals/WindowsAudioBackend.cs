@@ -23,7 +23,11 @@ internal sealed unsafe partial class WindowsAudioBackend : IAudioBackend
 
     private readonly WinMmApi _api;
     private readonly AudioMixer _mixer = new();
+#if NET9_0_OR_GREATER
+    private readonly Lock _streamLock = new();
+#else
     private readonly object _streamLock = new();
+#endif
 
     public WindowsAudioBackend()
         : this(s_defaultApi)
@@ -135,42 +139,15 @@ internal sealed unsafe partial class WindowsAudioBackend : IAudioBackend
 
             try
             {
-                for (int i = 0; i < BufferCount; i++)
+                if (!PrepareHeaders(hWaveOut, pcmBuffers, pins, headers, prepared, hdrSize, bufferBytes))
                 {
-                    pcmBuffers[i] = new short[AudioMixer.ChunkSamples];
-                    pins[i] = GCHandle.Alloc(pcmBuffers[i], GCHandleType.Pinned);
-                    headers[i].Data = pins[i].AddrOfPinnedObject();
-                    headers[i].BufferLength = bufferBytes;
-
-                    if (_api.WaveOutPrepareHeader(hWaveOut, &headers[i], hdrSize) != 0)
-                    {
-                        writeFailed = true;
-                        return;
-                    }
-
-                    prepared[i] = true;
+                    writeFailed = true;
+                    return;
                 }
 
                 while (true)
                 {
-                    int slot = -1;
-                    while (slot < 0)
-                    {
-                        for (int i = 0; i < BufferCount; i++)
-                        {
-                            if (!inFlight[i] || (Volatile.Read(ref headers[i].Flags) & WhdrDone) != 0)
-                            {
-                                inFlight[i] = false;
-                                slot = i;
-                                break;
-                            }
-                        }
-
-                        if (slot < 0)
-                        {
-                            _api.WaitForSingleObject(evt, 25);
-                        }
-                    }
+                    int slot = WaitForAvailableSlot(evt, headers, inFlight);
 
                     bool hasChunk = _mixer.MixNextChunk(mixBuffer, AudioMixer.ChunkFrames, out bool stoppedInChunk);
                     anyStoppedByCaller |= stoppedInChunk;
@@ -200,59 +177,118 @@ internal sealed unsafe partial class WindowsAudioBackend : IAudioBackend
                     }
                     else if (wroteAny)
                     {
-                        while (true)
-                        {
-                            bool anyPending = false;
-                            for (int i = 0; i < BufferCount; i++)
-                            {
-                                if (inFlight[i] && (Volatile.Read(ref headers[i].Flags) & WhdrDone) == 0)
-                                {
-                                    anyPending = true;
-                                    break;
-                                }
-                            }
-
-                            if (!anyPending)
-                            {
-                                break;
-                            }
-
-                            _api.WaitForSingleObject(evt, 50);
-                        }
+                        DrainPendingBuffers(evt, headers, inFlight);
                     }
                 }
             }
             finally
             {
-                _api.WaveOutReset(hWaveOut);
+                CleanupWaveOut(hWaveOut, evt, headers, prepared, pins, hdrSize, writeFailed);
+            }
+        }
+    }
 
-                for (int i = 0; i < BufferCount; i++)
+    private bool PrepareHeaders(
+        nint hWaveOut,
+        short[][] pcmBuffers,
+        GCHandle[] pins,
+        WaveHdr* headers,
+        bool[] prepared,
+        uint hdrSize,
+        uint bufferBytes)
+    {
+        for (int i = 0; i < BufferCount; i++)
+        {
+            pcmBuffers[i] = new short[AudioMixer.ChunkSamples];
+            pins[i] = GCHandle.Alloc(pcmBuffers[i], GCHandleType.Pinned);
+            headers[i].Data = pins[i].AddrOfPinnedObject();
+            headers[i].BufferLength = bufferBytes;
+
+            if (_api.WaveOutPrepareHeader(hWaveOut, &headers[i], hdrSize) != 0)
+            {
+                return false;
+            }
+
+            prepared[i] = true;
+        }
+
+        return true;
+    }
+
+    private int WaitForAvailableSlot(nint evt, WaveHdr* headers, bool[] inFlight)
+    {
+        while (true)
+        {
+            for (int i = 0; i < BufferCount; i++)
+            {
+                if (!inFlight[i] || (Volatile.Read(ref headers[i].Flags) & WhdrDone) != 0)
                 {
-                    if (prepared[i])
-                    {
-                        _api.WaveOutUnprepareHeader(hWaveOut, &headers[i], hdrSize);
-                    }
-                }
-
-                NativeMemory.Free(headers);
-
-                for (int i = 0; i < BufferCount; i++)
-                {
-                    if (pins[i].IsAllocated)
-                    {
-                        pins[i].Free();
-                    }
-                }
-
-                _api.WaveOutClose(hWaveOut);
-                _api.CloseHandle(evt);
-                _mixer.CompleteDeferred();
-
-                if (writeFailed)
-                {
-                    _mixer.FailAllVoices();
+                    inFlight[i] = false;
+                    return i;
                 }
             }
+
+            _api.WaitForSingleObject(evt, 25);
+        }
+    }
+
+    private void DrainPendingBuffers(nint evt, WaveHdr* headers, bool[] inFlight)
+    {
+        while (HasPendingBuffer(headers, inFlight))
+        {
+            _api.WaitForSingleObject(evt, 50);
+        }
+    }
+
+    private static bool HasPendingBuffer(WaveHdr* headers, bool[] inFlight)
+    {
+        for (int i = 0; i < BufferCount; i++)
+        {
+            if (inFlight[i] && (Volatile.Read(ref headers[i].Flags) & WhdrDone) == 0)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private void CleanupWaveOut(
+        nint hWaveOut,
+        nint evt,
+        WaveHdr* headers,
+        bool[] prepared,
+        GCHandle[] pins,
+        uint hdrSize,
+        bool writeFailed)
+    {
+        _api.WaveOutReset(hWaveOut);
+
+        for (int i = 0; i < BufferCount; i++)
+        {
+            if (prepared[i])
+            {
+                _api.WaveOutUnprepareHeader(hWaveOut, &headers[i], hdrSize);
+            }
+        }
+
+        NativeMemory.Free(headers);
+
+        for (int i = 0; i < BufferCount; i++)
+        {
+            if (pins[i].IsAllocated)
+            {
+                pins[i].Free();
+            }
+        }
+
+        _api.WaveOutClose(hWaveOut);
+        _api.CloseHandle(evt);
+        _mixer.CompleteDeferred();
+
+        if (writeFailed)
+        {
+            _mixer.FailAllVoices();
         }
     }
 

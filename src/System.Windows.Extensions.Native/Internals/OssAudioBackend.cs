@@ -25,7 +25,11 @@ internal sealed unsafe class OssAudioBackend : IAudioBackend
     private readonly OssApi? _api;
     private readonly Func<bool> _deviceExists;
     private readonly AudioMixer _mixer = new();
+#if NET9_0_OR_GREATER
+    private readonly Lock _streamLock = new();
+#else
     private readonly object _streamLock = new();
+#endif
 
     public OssAudioBackend()
         : this(s_api, static () => File.Exists("/dev/dsp"))
@@ -124,23 +128,7 @@ internal sealed unsafe class OssAudioBackend : IAudioBackend
 
             try
             {
-                // OSS requires setting format, channels, and sample rate in this exact order.
-                int requestedFmt = AfmtS16Le;
-                if (_api.IoctlInt(fd, SndCtlDspSetFmt, &requestedFmt) < 0 || requestedFmt != AfmtS16Le)
-                {
-                    writeFailed = true;
-                    return;
-                }
-
-                int channels = AudioMixer.Channels;
-                if (_api.IoctlInt(fd, SndCtlDspChannels, &channels) < 0 || channels != AudioMixer.Channels)
-                {
-                    writeFailed = true;
-                    return;
-                }
-
-                int sampleRate = AudioMixer.SampleRate;
-                if (_api.IoctlInt(fd, SndCtlDspSpeed, &sampleRate) < 0 || sampleRate <= 0)
+                if (!ConfigureDevice(_api, fd))
                 {
                     writeFailed = true;
                     return;
@@ -195,6 +183,25 @@ internal sealed unsafe class OssAudioBackend : IAudioBackend
                 }
             }
         }
+    }
+
+    private static bool ConfigureDevice(OssApi api, int fd)
+    {
+        // OSS requires setting format, channels, and sample rate in this exact order.
+        int requestedFmt = AfmtS16Le;
+        if (api.IoctlInt(fd, SndCtlDspSetFmt, &requestedFmt) < 0 || requestedFmt != AfmtS16Le)
+        {
+            return false;
+        }
+
+        int channels = AudioMixer.Channels;
+        if (api.IoctlInt(fd, SndCtlDspChannels, &channels) < 0 || channels != AudioMixer.Channels)
+        {
+            return false;
+        }
+
+        int sampleRate = AudioMixer.SampleRate;
+        return api.IoctlInt(fd, SndCtlDspSpeed, &sampleRate) >= 0 && sampleRate > 0;
     }
 
     private static bool WriteAll(OssApi api, int fd, byte* buffer, int length)

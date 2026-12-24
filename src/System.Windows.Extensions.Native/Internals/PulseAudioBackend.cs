@@ -20,7 +20,11 @@ internal sealed unsafe class PulseAudioBackend : IAudioBackend
     private readonly PulseSimpleApi? _api;
     private readonly Lazy<bool> _isServerReachable;
     private readonly AudioMixer _mixer = new();
+#if NET9_0_OR_GREATER
+    private readonly Lock _streamLock = new();
+#else
     private readonly object _streamLock = new();
+#endif
 
     public PulseAudioBackend()
         : this(s_api)

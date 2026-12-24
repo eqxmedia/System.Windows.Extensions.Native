@@ -20,7 +20,11 @@ internal sealed unsafe class AndroidAudioBackend : IAudioBackend
 
     private readonly AAudioApi? _api;
     private readonly AudioMixer _mixer = new();
+#if NET9_0_OR_GREATER
+    private readonly Lock _streamLock = new();
+#else
     private readonly object _streamLock = new();
+#endif
 
     public AndroidAudioBackend()
         : this(s_api)

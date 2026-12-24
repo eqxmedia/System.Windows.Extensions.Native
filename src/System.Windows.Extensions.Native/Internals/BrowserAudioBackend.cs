@@ -99,7 +99,11 @@ internal sealed partial class BrowserAudioBackend : IAudioBackend
         }
         """;
 
+#if NET9_0_OR_GREATER
+    private static readonly Lock s_loadSync = new();
+#else
     private static readonly object s_loadSync = new();
+#endif
     private static volatile Task? s_moduleLoadTask;
 
     public BrowserAudioBackend()
@@ -197,7 +201,11 @@ internal sealed partial class BrowserAudioBackend : IAudioBackend
 
     private sealed class BrowserAudioPlayback : IAudioPlayback
     {
+#if NET9_0_OR_GREATER
+        private readonly Lock _sync = new();
+#else
         private readonly object _sync = new();
+#endif
         private int _playbackId;
         private volatile bool _stopped;
 
