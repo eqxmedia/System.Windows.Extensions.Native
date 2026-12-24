@@ -79,19 +79,29 @@ jobs:
           -c Release
           -p:DotNetTargetFramework=net10.0
 
-      - name: Pack NuGet package
+      - name: Pack NuGet & Symbols packages
         shell: pwsh
         env:
           PACKAGE_VERSION: ${{ steps.version.outputs.value }}
         run: |
-          New-Item -ItemType Directory -Force -Path nupkg | Out-Null
+          New-Item -ItemType Directory -Force -Path nupkg, nupkg_sym | Out-Null
           nuget pack System.Windows.Extensions.Native.nuspec -Version $env:PACKAGE_VERSION -OutputDirectory nupkg
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          nuget pack System.Windows.Extensions.Native.symbols.nuspec -Version $env:PACKAGE_VERSION -OutputDirectory nupkg_sym
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($sym in Get-ChildItem -Path "nupkg_sym" -Filter "*.nupkg") {
+            $snupkgPath = Join-Path "nupkg" ([System.IO.Path]::ChangeExtension($sym.Name, ".snupkg"))
+            Move-Item -Force $sym.FullName $snupkgPath
+          }
+          Remove-Item -Recurse -Force nupkg_sym
 
-      - name: Upload NuGet package artifact
+      - name: Upload NuGet package artifacts
         uses: actions/upload-artifact@v4
         with:
           name: EQXMedia.System.Windows.Extensions.Native.${{ steps.version.outputs.value }}
-          path: nupkg/*.nupkg
+          path: |
+            nupkg/*.nupkg
+            nupkg/*.snupkg
           if-no-files-found: error
 
       - name: NuGet Login (OIDC Trusted Publishing)
@@ -122,5 +132,7 @@ jobs:
         if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
-          files: nupkg/*.nupkg
+          files: |
+            nupkg/*.nupkg
+            nupkg/*.snupkg
           generate_release_notes: true

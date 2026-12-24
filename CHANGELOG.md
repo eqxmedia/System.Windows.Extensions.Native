@@ -4,6 +4,25 @@ All notable changes to `EQXMedia.System.Windows.Extensions.Native` are documente
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.1] - 2026-12-24
+
+### Fixed
+- Updated the GitHub Actions release workflow (`.github/workflows/release.yml`) to pack and publish both `.nupkg` and `.snupkg` (from `System.Windows.Extensions.Native.symbols.nuspec`) from the same build so NuGet.org symbol validation matches the published DLLs' PDB GUIDs.
+- Synchronized `<version>` in `System.Windows.Extensions.Native.symbols.nuspec` with `System.Windows.Extensions.Native.nuspec`.
+
+## [1.2.0] - 2026-12-24
+
+### Added
+- GitHub Actions CI workflow (`.github/workflows/ci.yml`) with multi-OS builds (`.NET 8–11`, portable & `-browser`), `dotnet format --verify-no-changes`, `-warnaserror`, and SonarQube Cloud integration (`>80%` overall and new-code coverage, 0 open issues).
+- GitHub Actions release workflow (`.github/workflows/release.yml`) with passwordless NuGet.org OIDC Trusted Publishing (`NuGet/login`).
+- Injectable, zero-reflection, AOT-clean native API hooks and cross-platform unit tests for `WindowsAudioBackend`, `IosAudioBackend`, and `MacOsAudioQueueBackend` (96 tests total).
+- `[Serializable]` attribute on `SoundPlayer` for full parity with `System.Windows.Extensions.SoundPlayer`.
+
+### Changed
+- Refined synthesized system sounds (`Asterisk`, `Beep`, `Exclamation`) in `SystemSoundSynthesizer`.
+- Upgraded internal lock fields to `System.Threading.Lock` on `.NET 9+` (with `object` fallback on `.NET 8`) and migrated `WindowsAudioBackend` / `IosAudioBackend` P/Invokes to `[LibraryImport]`.
+- Renamed package icon to `eqxmedia_logo.png`, expanded NuGet `<tags>`, and updated `README.md` badges and absolute links.
+
 ## [1.1.0] - 2026-12-23
 
 ### Added
